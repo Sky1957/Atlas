@@ -1,0 +1,52 @@
+# Copier ces règles dans /home/container/nginx/conf.d/default.conf
+# Garder la configuration PHP-FPM de l'egg inchangée.
+
+location / {
+    try_files $uri $uri/ @atlas_router;
+}
+
+# Page 404 d'Atlas, aussi pour les adresses bloquées ci-dessous.
+error_page 404 = @atlas_router;
+
+location @atlas_router {
+    rewrite ^ /router.php?__route=$uri&$query_string last;
+}
+
+# Les données, logs, outils de diagnostic et fichiers PHP internes ne doivent jamais être publics.
+location = /data {
+    deny all;
+    return 404;
+}
+location ^~ /data/ {
+    deny all;
+    return 404;
+}
+location ^~ /app/ {
+    deny all;
+    return 404;
+}
+location ^~ /github/ {
+    deny all;
+    return 404;
+}
+location ^~ /_sauvegarde {
+    deny all;
+    return 404;
+}
+location ~ /\.(?!well-known) {
+    deny all;
+    return 404;
+}
+location ~* \.(?:sqlite(?:-(?:wal|shm))?|sqlite3|db|log|ini|env|bak|old|md|bat|example)$ {
+    deny all;
+    return 404;
+}
+location ~ ^/(?:config|db|auth|functions|update|discord|diagnostic)\.php$ {
+    deny all;
+    return 404;
+}
+
+# Anciennes adresses en .php, comme /login.php.
+location ~ ^/(?:profile|admin|login|logout|install|action|attachment|whiteboard)\.php$ {
+    rewrite ^ /router.php?__route=$uri&$query_string last;
+}

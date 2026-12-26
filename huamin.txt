@@ -1,0 +1,6 @@
+/* TEAM */
+Assistant: The1957Dev
+Site: Atlas - Suivi de projet
+
+/* THANKS */
+Merci à toutes les personnes ayant contribué au projet.
