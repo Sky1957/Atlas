@@ -22,6 +22,7 @@ Atlas est une application web de suivi de projet : des tableaux, des listes et d
 - [Sécurité](#sécurité)
 - [Dépannage](#dépannage)
 - [Organisation des fichiers](#organisation-des-fichiers)
+- [Licence](#licence)
 
 ## Visite guidée
 
@@ -283,9 +284,9 @@ const GITHUB_TOKEN = 'github_pat_...';
 
 ### Publier une nouvelle version
 
-1. Augmentez `APP_VERSION` dans `config.php`, par exemple `1.11.0`.
+1. Augmentez `APP_VERSION` dans `config.php`, par exemple `1.12.0`.
 2. Envoyez les fichiers à la racine de ce dépôt, et supprimez-y ceux qui n’existent plus. Ajoutez aussi leur nom à `OBSOLETE_FILES` dans `config.php` : les installations existantes les retireront.
-3. Créez une Release avec le tag `v1.11.0`. Le numéro doit être le même, sinon Atlas refuse la mise à jour.
+3. Créez une Release avec le tag `v1.12.0`. Le numéro doit être le même, sinon Atlas refuse la mise à jour.
 
 ### Revenir en arrière
 
@@ -341,8 +342,21 @@ Le dossier `data/` contient la base, les pièces jointes, les mots de passe de c
 | `app/` | Les pages et services : `account.php` (connexion, profil), `action.php` (les modifications), `admin.php`, `attachment.php`, `discord.php`, `install.php`, `mail.php` (SMTP), `theme.php` (thèmes et couleurs), `twofa.php` (codes et A2F), `whiteboard.php`. Le serveur web refuse d’y accéder directement. |
 | `assets/` | Styles, scripts et icônes dessinées pour Atlas |
 | `docs/` | Les images de ce fichier |
+| `LICENSE`, `NOTICE` | La licence et la mention de l’auteur |
 | `data/` | Les données privées de votre installation, jamais publiées |
 
----
+## Licence
 
-Atlas est développé par The1957Dev.
+Atlas, créé par [Sky1957 et The1957Dev](https://github.com/Sky1957/Atlas). Copyright 2026 Sky1957 et The1957Dev.
+
+Le code source est disponible sous licence Apache 2.0, avec la [Commons Clause](https://commonsclause.com/) et une condition sur la mention de l’auteur. Ce n’est pas une licence « open source », car la vente est interdite.
+
+| Vous pouvez | Vous ne pouvez pas |
+| --- | --- |
+| Utiliser Atlas gratuitement, aussi dans une entreprise | Vendre Atlas, modifié ou non |
+| Modifier Atlas pour vos besoins | Vendre un service dont la valeur vient surtout d’Atlas, comme son hébergement ou son assistance |
+| Partager gratuitement votre version, avec les fichiers `LICENSE` et `NOTICE` | Retirer ou cacher la mention de l’auteur |
+
+Chaque installation affiche « Atlas, créé par Sky1957 et The1957Dev » avec le lien vers ce dépôt, sur la page de connexion et dans l’interface. Une version modifiée l’indique à côté, par exemple « Version modifiée par Léa », et ne se présente pas comme l’Atlas officiel.
+
+Ce résumé ne remplace pas le texte complet, dans [`LICENSE`](LICENSE).

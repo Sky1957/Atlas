@@ -95,7 +95,7 @@ label small { font-weight: 400; }
 
 /* ---------- Structure ---------- */
 .app-shell { display: flex; min-height: calc(100dvh - 48px); }
-.sidebar { position: sticky; top: 48px; width: 260px; flex: none; height: calc(100dvh - 48px); overflow-y: auto; background: var(--sidebar-bg); border-right: 1px solid var(--border); transition: margin-left .2s ease; padding-bottom: 16px; }
+.sidebar { display: flex; flex-direction: column; position: sticky; top: 48px; width: 260px; flex: none; height: calc(100dvh - 48px); overflow-y: auto; background: var(--sidebar-bg); border-right: 1px solid var(--border); transition: margin-left .2s ease; padding-bottom: 16px; }
 body.sidebar-collapsed .sidebar { margin-left: -260px; }
 .sidebar-ws { display: flex; gap: 10px; align-items: center; padding: 12px; border-bottom: 1px solid var(--border); }
 .sidebar-ws > span:last-child { display: flex; flex-direction: column; min-width: 0; }
@@ -112,6 +112,8 @@ body.sidebar-collapsed .sidebar { margin-left: -260px; }
 .board-nav-item span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-nav-swatch { width: 24px; height: 20px; border-radius: 3px; flex: none; background: var(--mark-color, var(--fill)); box-shadow: inset 0 0 0 1px var(--border); }
 .sidebar-empty { padding: 4px 20px; color: var(--text-faint); font-size: 12px; }
+.sidebar-credit { margin-top: auto; padding: 16px 20px 0; color: var(--text-faint); font-size: 12px; }
+.sidebar-credit a, .auth-footer a { color: inherit; text-decoration: underline; }
 .main-content { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 .page-content { flex: 1; padding: 32px clamp(16px, 4vw, 48px); max-width: 1180px; width: 100%; margin: 0 auto; }
 body.is-board .page-content { padding: 0; max-width: none; display: flex; flex-direction: column; min-height: 0; }
