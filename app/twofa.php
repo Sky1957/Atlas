@@ -124,10 +124,35 @@ function email_code_valid(array $account, string $purpose, string $code): bool
 }
 
 /* ---------- Vérification à la connexion ---------- */
+// Garde les lettres et les chiffres : un code copié peut contenir des espaces, même insécables, ou un tiret.
+function clean_code(string $input): string
+{
+    return (string)preg_replace('/[^a-z0-9]+/', '', strtolower($input));
+}
+
+// Explique un refus. Ne jamais dire ici que le code correspond à une autre heure : cela aiderait à en deviner un futur.
+function code_error(string $purpose, ?array $account, string $input): string
+{
+    // Sans mot de passe, le message est le même pour tous : il ne révèle ni le compte ni son réglage.
+    if ($purpose === 'code') return 'Code refusé. Si votre compte demande aussi un mot de passe, revenez à la connexion et tapez-le d’abord. Sinon, attendez le code suivant : chacun ne sert qu’une fois.' . clock_hint();
+    $code = clean_code($input);
+    if (!$account || !preg_match('/^\d{6}$/', $code) || !in_array('app', code_methods($account), true)) return 'Code incorrect ou expiré.';
+    if (totp_step($account['totp_secret'], $code) > 0) return 'Ce code a déjà servi. Attendez que l’application affiche le suivant.';
+    return 'Code incorrect ou expiré.' . clock_hint();
+}
+
+// Les codes d'une application dépendent de l'heure : la montrer permet de voir une horloge décalée.
+function clock_hint(): string
+{
+    // Heure de Paris écrite en clair : PHP est souvent réglé sur UTC, ce qui ferait croire à une heure d'écart.
+    $time = (new DateTimeImmutable('now', new DateTimeZone('Europe/Paris')))->format('H:i:s');
+    return ' Heure du serveur : ' . $time . ' (heure de Paris). Avec une application, votre téléphone doit être à la même heure, à 30 secondes près.';
+}
+
 // $purpose : 'code' (à la place du mot de passe) ou '2fa' (après le mot de passe, codes de secours acceptés).
 function login_code_valid(array $account, string $purpose, string $input): bool
 {
-    $code = strtolower((string)preg_replace('/[\s-]+/', '', $input));
+    $code = clean_code($input);
     if (preg_match('/^\d{6}$/', $code)) {
         $methods = code_methods($account);
         if (in_array('app', $methods, true) && ($step = totp_step($account['totp_secret'], $code)) > 0) {
@@ -174,9 +199,9 @@ function twofa_action(string $action, array $user): string
     if (!security_unlocked()) throw new RuntimeException('Tapez d’abord votre mot de passe pour modifier la connexion.');
     $check = static function (callable $valid) use ($account, $ip): void {
         if ($blocked = code_blocked('setup', $account['email'], $ip)) throw new RuntimeException($blocked);
-        if ($valid((string)preg_replace('/\s+/', '', post_string('code', 20)))) return;
+        if ($valid(clean_code(post_string('code', 20)))) return;
         record_login_attempt(code_key('setup', $account['email']), $ip, false);
-        throw new RuntimeException('Code incorrect ou expiré.');
+        throw new RuntimeException('Code incorrect ou expiré.' . (post_string('action', 40) === 'confirm_totp' ? clock_hint() : ''));
     };
     $forgetUnused = static function () use ($account, $update): void {
         $now = login_account('id', (int)$account['id']);

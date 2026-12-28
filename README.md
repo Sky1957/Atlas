@@ -28,6 +28,12 @@ Atlas est une application web de suivi de projet : des tableaux, des listes et d
 
 ## Visite guidée
 
+### La connexion
+
+La page prend les couleurs du thème choisi. On se connecte avec un mot de passe, un code ou les deux.
+
+![La page de connexion, avec le logo en grand à gauche et le formulaire à droite](docs/connexion.png)
+
 ### L’accueil
 
 Chaque espace de travail réunit ses tableaux, vos favoris et les cartes qui vous sont confiées.
@@ -249,6 +255,13 @@ Chaque personne règle la sienne dans `Mon profil > Codes et A2F`. Elle ajoute u
 
 L’A2F donne dix codes de secours, utilisables une fois chacun. Si l’envoi d’e-mails est arrêté, les comptes qui n’ont que les codes par e-mail se connectent avec leur mot de passe seul.
 
+### Code refusé
+
+- **Code à la place du mot de passe** ne marche que pour les comptes réglés sur ce mode. Si le vôtre est en « Mot de passe + code », tapez d’abord votre mot de passe.
+- Un code d’application ne sert qu’une fois. Attendez le suivant.
+- L’application et le serveur doivent être à la même heure, à 30 secondes près. Atlas affiche l’heure du serveur quand il refuse un code. Pour la régler sous Debian ou Ubuntu : `sudo timedatectl set-ntp true`, puis `timedatectl` pour vérifier.
+- Si l’application contient plusieurs entrées Atlas, seule la dernière ajoutée est bonne.
+
 ### Compte bloqué
 
 Un administrateur peut désactiver les codes d’un compte dans `Panel admin > Utilisateurs > Gérer`. Si c’est l’administrateur qui est bloqué, ajoutez cette ligne dans `data/local.php`, connectez-vous avec votre mot de passe, corrigez le réglage, puis retirez-la :
@@ -342,7 +355,7 @@ Le dossier `data/` contient la base, les pièces jointes, les mots de passe de c
 | `functions.php` | Fonctions communes, comptes, droits et automatisations |
 | `update.php` | Les mises à jour |
 | `app/` | Les pages et services : `account.php` (connexion, profil), `action.php` (les modifications), `admin.php`, `attachment.php`, `discord.php`, `install.php`, `mail.php` (SMTP), `theme.php` (thèmes et couleurs), `twofa.php` (codes et A2F), `whiteboard.php`. Le serveur web refuse d’y accéder directement. |
-| `assets/` | Styles, scripts, logo et icônes dessinés pour Atlas |
+| `assets/` | Styles, scripts, logo et icônes dessinés pour Atlas, et la police Marcellus avec sa licence |
 | `docs/` | Les images de ce fichier |
 | `LICENSE`, `NOTICE` | La licence et la mention de l’auteur |
 | `data/` | Les données privées de votre installation, jamais publiées |

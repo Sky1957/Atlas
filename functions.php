@@ -614,10 +614,19 @@ function card_event(int $taskId, string $text): void
     }
 }
 
-// Le logo est blanc : il se pose toujours sur un fond foncé (--logo-bg, ou la plaque de .auth-brand).
+// Le logo est blanc : il se pose toujours sur un fond foncé (--logo-bg).
 function atlas_logo(): string
 {
     return '<img class="brand-logo" src="' . e(asset_url('assets/logo.svg')) . '" width="316" height="84" alt="Atlas">';
+}
+
+// Le panneau de la connexion et de l'installation : le A du logo en grand, dont la colonne est une liste de cartes.
+// La dernière carte se pose ($placed) quand on passe à l'étape du code.
+function auth_panel(bool $placed = false): string
+{
+    $card = static fn(int $y, string $class = ''): string => '<g class="auth-block' . $class . '"><rect x="352" y="' . $y . '" width="150" height="104" rx="10"/><path d="M372 ' . ($y + 28) . 'h74M372 ' . ($y + 50) . 'h104"/></g>';
+    return '<div class="auth-panel">' . atlas_logo() . '<p>Vos projets, vos équipes et vos échéances, au même endroit.</p><svg class="auth-art" viewBox="0 0 560 560" aria-hidden="true"><path class="auth-bar" d="M-20 560H136L334 120H178Z"/>'
+        . $card(456) . $card(342) . $card(228, $placed ? ' is-placed' : ' is-held') . '</svg></div>';
 }
 
 // Une icône de assets/icons.svg. Elle prend la couleur et la taille du texte.

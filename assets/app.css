@@ -343,11 +343,53 @@ body.is-dragging-active, body.is-dragging-active * { cursor: grabbing !important
 
 
 /* ---------- Connexion et installation ---------- */
+@font-face { font-family: Marcellus; src: url(marcellus.ttf) format("truetype"); font-display: swap; }
+.auth-split { min-height: 100%; height: auto; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(420px, 1fr); background: var(--surface); }
+/* --logo-bg passe au foncé quand la barre du thème est claire : le logo et le dessin restent lisibles. */
+.auth-panel { position: sticky; top: 0; height: 100vh; overflow: hidden; padding: 48px 56px; color: #f6f5f1; background: linear-gradient(var(--logo-bg), var(--logo-bg)), var(--nav-bg); }
+.auth-panel .brand-logo { display: block; width: auto; height: 44px; padding: 0; }
+.auth-panel p { position: relative; max-width: 13em; margin-top: 40px; font: 30px/1.25 Marcellus, Georgia, serif; text-wrap: balance; }
+.auth-art { position: absolute; right: 0; bottom: 0; width: 100%; height: 68%; overflow: visible; }
+.auth-bar { fill: var(--fill); }
+.auth-block { fill: var(--touch); transform-box: fill-box; transform-origin: center; }
+.auth-block path { fill: none; stroke: var(--touch-text); stroke-width: 8; stroke-linecap: round; opacity: .55; }
+.auth-block.is-held { transform: translate(34px, -58px) rotate(7deg); }
+.auth-block.is-placed { animation: auth-place .55s cubic-bezier(.3, 1.3, .5, 1); }
+@keyframes auth-place { from { transform: translate(34px, -58px) rotate(7deg); } }
+.auth-main { display: flex; flex-direction: column; align-items: center; padding: 48px 32px 24px; min-width: 0; }
+.auth-content { width: min(360px, 100%); margin: auto 0; }
+.auth-content.auth-install { width: min(480px, 100%); }
+.auth-main .auth-heading, .auth-main .auth-footnote { text-align: left; }
+.auth-main .auth-heading { margin-bottom: 28px; }
+.auth-main .auth-heading h1 { font: 36px/1.15 Marcellus, Georgia, serif; }
+.auth-main .auth-heading p { margin-top: 10px; }
+.auth-main .flash { width: 100%; margin: 0 0 20px; border-radius: 8px; }
+.auth-main .auth-form { gap: 18px; }
+.auth-main label { gap: 6px; font-size: 13px; }
+.auth-main .auth-form input:not([type=hidden]):not([type=color]), .auth-main .auth-form select { min-height: 46px; padding: 10px 14px; border-radius: 8px; font-size: 16px; font-weight: 400; }
+.auth-main .auth-form textarea { border-radius: 8px; padding: 10px 14px; font-size: 16px; font-weight: 400; }
+.auth-main .auth-form .button { min-height: 46px; font-size: 15px; }
+.auth-main .auth-form .button.primary { font-weight: 600; }
+.auth-main .auth-form input.code-input:not([type=hidden]) { min-height: 60px; font-size: 28px; letter-spacing: .3em; font-variant-numeric: tabular-nums; }
+.auth-main .link-button { align-self: flex-start; }
+.auth-password { position: relative; }
+.auth-password .link-button { position: absolute; top: 0; right: 0; min-height: 0; line-height: 20px; }
+.auth-main .auth-footer { margin-top: 32px; padding: 0; border: 0; }
+@media (max-width: 900px) {
+  .auth-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .auth-panel { position: relative; height: 168px; padding: 28px 24px; }
+  .auth-panel p { display: none; }
+  .auth-panel .brand-logo { height: 36px; }
+  .auth-art { left: auto; right: 12px; width: 230px; height: 200px; bottom: -58px; }
+  .auth-main { padding: 32px 24px 20px; }
+  .auth-content { margin: 0 0 auto; }
+}
+@media (max-width: 900px) and (max-height: 500px) { .auth-panel { height: 84px; padding: 24px; } .auth-main { padding-top: 24px; } }
+@media (prefers-reduced-motion: reduce) { .auth-block.is-placed { animation: none; } }
 .auth-body { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 32px 16px; background: linear-gradient(160deg, var(--bg) 55%, var(--accent-soft)); }
 .auth-card { width: min(420px, 100%); padding: 32px 36px; border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px #1d233026; }
-.auth-install { width: min(520px, 100%); }
 .auth-brand { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: 20px; }
-.auth-brand .brand-logo { height: 72px; padding: 14px 22px; border-radius: 12px; background: #1d2330; }
+.auth-brand .brand-logo { height: 72px; padding: 14px 22px; border-radius: 12px; background: linear-gradient(var(--logo-bg), var(--logo-bg)), var(--nav-bg); }
 .auth-heading { text-align: center; margin-bottom: 20px; }
 .auth-heading h1 { font-size: 18px; line-height: 24px; }
 .auth-heading p { color: var(--text-subtle); margin-top: 6px; }

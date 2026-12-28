@@ -41,7 +41,15 @@
 
   /* ---------- Messages flash ---------- */
   const dismissFlash = (flash) => { if (!flash || flash.classList.contains('is-closing')) return; flash.classList.add('is-closing'); setTimeout(() => flash.remove(), 220); };
-  $$('.flash').forEach((flash) => { $('.flash-close', flash)?.addEventListener('click', () => dismissFlash(flash)); setTimeout(() => dismissFlash(flash), 5000); });
+  $$('.flash').forEach((flash) => { $('.flash-close', flash)?.addEventListener('click', () => dismissFlash(flash)); if (!flash.closest('.auth-main')) setTimeout(() => dismissFlash(flash), 5000); });
+  $$('[data-show-password]').forEach((button) => {
+    const input = $('input', button.parentElement);
+    const show = (visible) => { input.type = visible ? 'text' : 'password'; button.textContent = visible ? 'Masquer' : 'Afficher'; button.setAttribute('aria-label', visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'); };
+    show(false);
+    button.hidden = false;
+    button.addEventListener('click', () => show(input.type === 'password'));
+    input.form.addEventListener('submit', () => show(false)); // Sinon le navigateur garderait le mot de passe dans l'historique du champ.
+  });
   const toast = (message) => {
     document.querySelectorAll('.flash-toast, body.is-board .main-content > .flash').forEach((old) => old.remove());
     const flash = document.createElement('div');

@@ -136,10 +136,11 @@ $databaseType = old('database_type', 'sqlite');
 ?><!doctype html>
 <html lang="fr">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Installation · Atlas</title><?= style_links() ?></head>
-<body class="auth-body">
-<main class="auth-card compact auth-install">
-    <div class="auth-brand"><?= atlas_logo() ?><small>Installation sécurisée</small></div>
-    <div class="auth-heading"><span class="eyebrow">Première configuration</span><h1><?= $step === 'database' ? 'Connectez votre base de données' : ($step === 'admin' ? 'Créez votre compte administrateur' : 'Configurez votre espace de travail') ?></h1><p><?= $step === 'database' ? 'Atlas fonctionne avec SQLite, sans rien configurer, ou avec MySQL/MariaDB.' : ($step === 'admin' ? 'Commencez par créer le compte qui administrera votre installation.' : 'Votre compte est prêt. Définissez maintenant l’espace qui accueillera vos projets.') ?></p></div>
+<body class="auth-split">
+<?= auth_panel($step === 'workspace') ?>
+<main class="auth-main">
+    <div class="auth-content auth-install">
+    <div class="auth-heading"><h1><?= $step === 'database' ? 'Connectez votre base de données' : ($step === 'admin' ? 'Créez votre compte administrateur' : 'Configurez votre espace de travail') ?></h1><p><?= $step === 'database' ? 'Atlas fonctionne avec SQLite, sans rien configurer, ou avec MySQL/MariaDB.' : ($step === 'admin' ? 'Commencez par créer le compte qui administrera votre installation.' : 'Votre compte est prêt. Définissez maintenant l’espace qui accueillera vos projets.') ?></p></div>
     <div class="install-steps" aria-label="Étapes de l’installation"><span class="install-step <?= $step === 'database' ? 'active' : '' ?>"><b>1</b><span>Base de données</span></span><i></i><span class="install-step <?= $step === 'admin' ? 'active' : '' ?>"><b>2</b><span>Compte admin</span></span><i></i><span class="install-step <?= $step === 'workspace' ? 'active' : '' ?>"><b>3</b><span>Espace</span></span></div>
     <?php if ($error): ?><div class="flash error" role="alert" aria-live="assertive"><span><?= e($error) ?></span><button type="button" class="flash-close" aria-label="Fermer"><?= icon('close') ?></button></div><?php endif; ?>
 
@@ -157,7 +158,7 @@ $databaseType = old('database_type', 'sqlite');
     <div class="install-summary"><span class="avatar avatar-green"><?= icon('check') ?></span><div><strong><?= e((string)$pendingAdmin['name']) ?></strong><small><?= e((string)$pendingAdmin['email']) ?></small></div><span class="install-summary-status">Compte prêt</span></div>
     <form method="post" class="auth-form" autocomplete="off"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="install_step" value="workspace"><div class="form-divider">Votre espace de travail</div><label>Nom de l’espace<input name="workspace_name" required maxlength="100" value="<?= old('workspace_name') ?>" placeholder="Ex. Mon équipe"></label><label>Description de l’espace<textarea name="workspace_description" rows="2" maxlength="300" placeholder="À quoi servira cet espace ?"><?= old('workspace_description') ?></textarea></label><div class="field"><span class="field-title">Couleur de l’espace</span><?= color_swatches((string)old('workspace_color', '#1f845a'), 'workspace_color') ?></div><button class="button primary full" type="submit">Créer l’espace <span><?= icon('next') ?></span></button></form>
     <?php endif; ?>
-    <p class="auth-footnote">Les informations de connexion sont uniquement utilisées par Atlas. Pour MySQL/MariaDB, le mot de passe est stocké dans un fichier PHP privé.</p><footer class="auth-footer"><?= atlas_credit() ?></footer>
+    <p class="auth-footnote">Les informations de connexion sont uniquement utilisées par Atlas. Pour MySQL/MariaDB, le mot de passe est stocké dans un fichier PHP privé.</p></div><footer class="auth-footer"><?= atlas_credit() ?></footer>
 </main>
 <script src="<?= e(asset_url('assets/app.js')) ?>" defer></script>
 </body></html><?php clear_old(); ?>
