@@ -5,7 +5,7 @@ const APP_NAME = 'Atlas';
 const APP_ENV = 'production';
 
 // À augmenter à chaque release : le tag GitHub doit porter le même numéro (v1.0.0 -> v1.1.0).
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 // Dépôt GitHub des mises à jour, au format « proprietaire/depot ».
 const ATLAS_REPO = 'Sky1957/Atlas';
 // Fichiers des versions précédentes devenus inutiles : déplacés dans la sauvegarde s'ils sont encore là.
@@ -158,11 +158,11 @@ function use_theme(string $theme): void
     setcookie('atlas_theme', $theme, ['expires' => time() + 31536000, 'path' => '/', 'secure' => request_is_https(), 'httponly' => true, 'samesite' => 'Lax']);
 }
 
-// Feuilles de style de toutes les pages. Celle du thème passe par l'accueil : aucune règle de serveur à ajouter.
+// Icône d'onglet et feuilles de style de toutes les pages. Celle du thème passe par l'accueil : aucune règle de serveur à ajouter.
 function style_links(): string
 {
     $colors = theme_colors(current_theme());
-    return '<meta name="theme-color" content="#' . substr($colors, 14, 6) . '"><link rel="stylesheet" href="' . e(asset_url('assets/app.css')) . '"><link rel="stylesheet" data-theme-link href="' . e(theme_url($colors)) . '">';
+    return '<meta name="theme-color" content="#' . substr($colors, 14, 6) . '"><link rel="icon" type="image/svg+xml" href="' . e(asset_url('assets/favicon.svg')) . '"><link rel="apple-touch-icon" href="' . e(asset_url('assets/apple-touch-icon.png')) . '"><link rel="stylesheet" href="' . e(asset_url('assets/app.css')) . '"><link rel="stylesheet" data-theme-link href="' . e(theme_url($colors)) . '">';
 }
 
 function theme_url(string $colors): string

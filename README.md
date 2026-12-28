@@ -1,5 +1,7 @@
 # Atlas
 
+![Logo d’Atlas](docs/logo.svg)
+
 Atlas est une application web de suivi de projet : des tableaux, des listes et des cartes à glisser-déposer, pour une personne ou une équipe. Elle s’installe sur votre serveur et vos données y restent.
 
 ![Un tableau Atlas avec quatre listes, des cartes colorées, des étiquettes et des échéances](docs/apercu.png)
@@ -284,9 +286,9 @@ const GITHUB_TOKEN = 'github_pat_...';
 
 ### Publier une nouvelle version
 
-1. Augmentez `APP_VERSION` dans `config.php`, par exemple `1.12.0`.
+1. Augmentez `APP_VERSION` dans `config.php`, par exemple `1.13.0`.
 2. Envoyez les fichiers à la racine de ce dépôt, et supprimez-y ceux qui n’existent plus. Ajoutez aussi leur nom à `OBSOLETE_FILES` dans `config.php` : les installations existantes les retireront.
-3. Créez une Release avec le tag `v1.12.0`. Le numéro doit être le même, sinon Atlas refuse la mise à jour.
+3. Créez une Release avec le tag `v1.13.0`. Le numéro doit être le même, sinon Atlas refuse la mise à jour.
 
 ### Revenir en arrière
 
@@ -340,7 +342,7 @@ Le dossier `data/` contient la base, les pièces jointes, les mots de passe de c
 | `functions.php` | Fonctions communes, comptes, droits et automatisations |
 | `update.php` | Les mises à jour |
 | `app/` | Les pages et services : `account.php` (connexion, profil), `action.php` (les modifications), `admin.php`, `attachment.php`, `discord.php`, `install.php`, `mail.php` (SMTP), `theme.php` (thèmes et couleurs), `twofa.php` (codes et A2F), `whiteboard.php`. Le serveur web refuse d’y accéder directement. |
-| `assets/` | Styles, scripts et icônes dessinées pour Atlas |
+| `assets/` | Styles, scripts, logo et icônes dessinés pour Atlas |
 | `docs/` | Les images de ce fichier |
 | `LICENSE`, `NOTICE` | La licence et la mention de l’auteur |
 | `data/` | Les données privées de votre installation, jamais publiées |

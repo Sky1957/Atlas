@@ -138,7 +138,7 @@ $databaseType = old('database_type', 'sqlite');
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Installation · Atlas</title><?= style_links() ?></head>
 <body class="auth-body">
 <main class="auth-card compact auth-install">
-    <div class="auth-brand"><span class="brand-mark">A</span><div><b>Atlas</b><small>Installation sécurisée</small></div></div>
+    <div class="auth-brand"><?= atlas_logo() ?><small>Installation sécurisée</small></div>
     <div class="auth-heading"><span class="eyebrow">Première configuration</span><h1><?= $step === 'database' ? 'Connectez votre base de données' : ($step === 'admin' ? 'Créez votre compte administrateur' : 'Configurez votre espace de travail') ?></h1><p><?= $step === 'database' ? 'Atlas fonctionne avec SQLite, sans rien configurer, ou avec MySQL/MariaDB.' : ($step === 'admin' ? 'Commencez par créer le compte qui administrera votre installation.' : 'Votre compte est prêt. Définissez maintenant l’espace qui accueillera vos projets.') ?></p></div>
     <div class="install-steps" aria-label="Étapes de l’installation"><span class="install-step <?= $step === 'database' ? 'active' : '' ?>"><b>1</b><span>Base de données</span></span><i></i><span class="install-step <?= $step === 'admin' ? 'active' : '' ?>"><b>2</b><span>Compte admin</span></span><i></i><span class="install-step <?= $step === 'workspace' ? 'active' : '' ?>"><b>3</b><span>Espace</span></span></div>
     <?php if ($error): ?><div class="flash error" role="alert" aria-live="assertive"><span><?= e($error) ?></span><button type="button" class="flash-close" aria-label="Fermer"><?= icon('close') ?></button></div><?php endif; ?>

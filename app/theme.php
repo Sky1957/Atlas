@@ -104,7 +104,7 @@ function theme_variables(string $colors): array
         'accent' => $read($accent, [...$grounds, $soft]), 'accent-soft' => $soft,
         'fill' => $fill, 'fill-text' => ink_on($fill), 'fill-hover' => color_mix($fill, ink_on($fill) === '#ffffff' ? '#000000' : '#ffffff', 0.14),
         'list-bg' => $list, 'card-bg' => $surface, 'card-text' => $text, 'sidebar-bg' => $sidebar,
-        'nav-bg' => $nav, 'nav-text' => $navText, 'touch' => $touch, 'touch-text' => ink_on($touch), 'touch-ic' => readable_color($touch, [$surface], 1.6),
+        'nav-bg' => $nav, 'nav-text' => $navText, 'logo-bg' => color_contrast('#f6f5f1', $nav) >= 4.5 ? 'transparent' : '#1d2330', 'touch' => $touch, 'touch-text' => ink_on($touch), 'touch-ic' => readable_color($touch, [$surface], 1.6),
         'shadow-card' => $dark ? '0 1px 2px #0006' : '0 1px 2px #1d23300f',
         'shadow-pop' => $dark ? '0 12px 32px #000a, 0 0 0 1px ' . $text . '1f' : '0 12px 32px #1d233026, 0 0 0 1px #1d23301a',
     ];

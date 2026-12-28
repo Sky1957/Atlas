@@ -66,9 +66,9 @@ label small { font-weight: 400; }
 .topnav { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 6px; height: 48px; padding: 0 10px; background: var(--nav-bg); border-bottom: 1px solid var(--border); }
 .topnav-icon { width: 32px; height: 32px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-subtle); font-size: 16px; font-weight: 700; text-decoration: none !important; }
 .topnav-icon:hover { background: var(--hover); }
-.topnav-brand { display: inline-flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 3px; color: var(--text-subtle); font-size: 17px; text-decoration: none !important; }
+.topnav-brand { display: inline-flex; align-items: center; border-radius: 8px; }
 .topnav-brand:hover { background: var(--hover); }
-.brand-mark { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 5px; background: var(--fill); color: var(--fill-text); font-weight: 800; font-size: 14px; }
+.brand-logo { display: block; width: auto; height: 34px; padding: 4px 8px; border-radius: 8px; background: var(--logo-bg); }
 .topnav-workspace { display: inline-flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 3px; color: var(--text-subtle); font-weight: 500; max-width: 240px; }
 .topnav-workspace > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topnav-workspace:hover { background: var(--hover); }
@@ -346,10 +346,8 @@ body.is-dragging-active, body.is-dragging-active * { cursor: grabbing !important
 .auth-body { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 32px 16px; background: linear-gradient(160deg, var(--bg) 55%, var(--accent-soft)); }
 .auth-card { width: min(420px, 100%); padding: 32px 36px; border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px #1d233026; }
 .auth-install { width: min(520px, 100%); }
-.auth-brand { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 20px; }
-.auth-brand .brand-mark { width: 36px; height: 36px; font-size: 20px; border-radius: 8px; }
-.auth-brand div { display: flex; flex-direction: column; }
-.auth-brand b { font-size: 20px; }
+.auth-brand { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: 20px; }
+.auth-brand .brand-logo { height: 72px; padding: 14px 22px; border-radius: 12px; background: #1d2330; }
 .auth-heading { text-align: center; margin-bottom: 20px; }
 .auth-heading h1 { font-size: 18px; line-height: 24px; }
 .auth-heading p { color: var(--text-subtle); margin-top: 6px; }
@@ -371,7 +369,9 @@ body.is-dragging-active, body.is-dragging-active * { cursor: grabbing !important
 
 /* ---------- Mobile ---------- */
 @media (max-width: 760px) {
-  .topnav-brand b, .topnav-workspace > span:nth-child(2), .topnav-workspace i { display: none; }
+  /* Seul le symbole reste : le mot sort du cadre. */
+  .topnav-brand .brand-logo { width: 34px; padding: 4px; object-fit: cover; object-position: left; }
+  .topnav-workspace > span:nth-child(2), .topnav-workspace i { display: none; }
   .topnav-search { width: 40vw; }
   .sidebar { position: fixed; z-index: 35; left: 0; top: 48px; margin-left: -260px; box-shadow: var(--shadow-pop); }
   body.mobile-menu-open .sidebar { margin-left: 0; }
@@ -872,12 +872,10 @@ body { font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, -a
 h1, h2 { letter-spacing: -0.01em; }
 .button, .topnav-create, .board-button, .cd-chip-button, .mini-button { border-radius: 8px; }
 
-/* Barre du haut : encre foncée, logo ambre */
+/* Barre du haut : encre foncée, touches ambre */
 .topnav { background: var(--nav-bg); border-bottom: 0; color: var(--nav-text); --ic-accent: var(--touch); }
 .dropdown-panel, .user-menu-panel, .notif-panel { --ic-accent: var(--touch-ic); }
-.topnav-brand { color: var(--nav-text); font-weight: 700; letter-spacing: .02em; }
 .topnav-brand:hover, .topnav-icon:hover, .topnav-workspace:hover { background: color-mix(in srgb, var(--nav-text) 12%, transparent); }
-.brand-mark { background: var(--touch); color: var(--touch-text); border-radius: 50% 50% 50% 4px; }
 .topnav-icon, .topnav-workspace { color: var(--nav-text); }
 .topnav-create { background: var(--touch); color: var(--touch-text); font-weight: 700; }
 .topnav-create:hover { background: color-mix(in srgb, var(--touch) 82%, #fff); }
