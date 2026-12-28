@@ -247,6 +247,14 @@ SQL);
     $addColumn('users', 'theme', 'VARCHAR(40) NULL');
     $addColumn('users', 'custom_theme', 'VARCHAR(40) NULL');
     $addColumn('lists', 'color', 'VARCHAR(7) NULL');
+    // Tri automatique d'une liste : quand, selon quoi, et le dernier jour où il a été fait (run_list_sorts).
+    $addColumn('lists', 'sort_every', 'VARCHAR(10) NULL');
+    $addColumn('lists', 'sort_by', 'VARCHAR(10) NULL');
+    $addColumn('lists', 'sorted_on', $driver === 'sqlite' ? 'TEXT NULL' : 'DATE NULL');
+    // Réglages personnels d'une liste : réduite, épinglée, suivie.
+    $pdo->exec($driver === 'sqlite'
+        ? 'CREATE TABLE IF NOT EXISTS list_prefs (list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, collapsed INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0, watched INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(list_id, user_id))'
+        : 'CREATE TABLE IF NOT EXISTS list_prefs (list_id INT UNSIGNED NOT NULL, user_id INT UNSIGNED NOT NULL, collapsed TINYINT(1) NOT NULL DEFAULT 0, pinned TINYINT(1) NOT NULL DEFAULT 0, watched TINYINT(1) NOT NULL DEFAULT 0, PRIMARY KEY(list_id, user_id), FOREIGN KEY (list_id) REFERENCES lists(id) ON DELETE CASCADE, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
     // Photo de profil : nom du fichier dans data/uploads.
     $addColumn('users', 'avatar', 'VARCHAR(32) NULL');
 

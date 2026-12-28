@@ -36,9 +36,9 @@ La page prend les couleurs du thème choisi. On se connecte avec un mot de passe
 
 ### L’accueil
 
-Chaque espace de travail réunit ses tableaux, vos favoris et les cartes qui vous sont confiées.
+Chaque tableau s’affiche en miniature, avec ses listes, son avancement, ses membres et sa prochaine échéance. À côté : les cartes qui vous sont confiées, les plus pressées d’abord, et l’activité récente.
 
-![La page d’accueil d’un espace, avec les tableaux favoris, tous les tableaux et les cartes de la personne](docs/accueil.png)
+![La page d’accueil d’un espace, avec les tableaux en miniature, les cartes de la personne et l’activité récente](docs/accueil.png)
 
 ### Les cartes
 
@@ -57,6 +57,12 @@ Les cartes sont les tâches, les éléments de checklist sont les sous-tâches. 
 Chaque tableau a une surface de dessin sans limite de taille : notes, textes, formes, flèches, dessin à main levée et images. Elle s’exporte en PNG.
 
 ![Un tableau blanc avec des notes, des flèches et des formes](docs/tableau-blanc.png)
+
+### Le menu d’une liste
+
+Tout ce qui concerne une liste est au même endroit, avec sa couleur et ses automatisations.
+
+![Le menu d’une liste ouvert, avec ses actions, ses couleurs et ses automatisations](docs/menu-liste.png)
 
 ### L’automatisation
 
@@ -92,6 +98,8 @@ Statistiques, comptes, permissions, sécurité, e-mails, Discord et mises à jou
 
 **Tableaux et cartes**
 - Espaces de travail, tableaux et listes à organiser librement, favoris et archives.
+- Menu de chaque liste : la copier, la déplacer, déplacer ou archiver toutes ses cartes, choisir sa couleur.
+- Listes à réduire, à épingler ou à suivre, chacun pour soi.
 - Étiquettes, priorité, dates, membres, checklists, commentaires et @mentions.
 - Pièces jointes (10 Mo maximum par fichier) et image de couverture, à recadrer à la souris, au doigt ou au clavier.
 - Recherche (`Ctrl+K`), filtres, menu rapide au clic droit, glisser-déposer à la souris et au doigt.
@@ -99,9 +107,10 @@ Statistiques, comptes, permissions, sécurité, e-mails, Discord et mises à jou
 - Mise à jour en direct, sans rien régler sur le serveur.
 
 **Automatisation et notifications**
-- Trente interactions possibles pour déclencher une règle : boutons, cartes, étiquettes, membres, échéances, checklists, commentaires, pièces jointes.
+- Tri automatique d’une liste chaque jour ou chaque lundi : échéance, nom ou date de création. Rien à programmer sur le serveur, le tri se fait à la première ouverture du tableau.
+- Trente et une interactions possibles pour déclencher une règle : boutons, cartes, étiquettes, membres, échéances, checklists, commentaires, pièces jointes.
 - Boutons de carte, visibles par tous ou réservés aux membres de la carte.
-- Cloche de notifications : mentions, affectations, échéances proches et, pour les administrateurs, nouvelle version d’Atlas.
+- Cloche de notifications : mentions, affectations, listes suivies, échéances proches et, pour les administrateurs, nouvelle version d’Atlas.
 - Envoi des tableaux et de l’activité vers un salon Discord.
 
 **Équipe et administration**

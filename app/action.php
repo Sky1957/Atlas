@@ -121,6 +121,40 @@ function list_name(int $listId): string
     return (string)$stmt->fetchColumn();
 }
 
+// Copie une carte avec ses étiquettes, ses membres et ses checklists (décochées), dans une transaction ouverte par l'appelant.
+function copy_task(PDO $pdo, array $source, int $listId, int $position, string $title, int $userId): int
+{
+    $pdo->prepare('INSERT INTO tasks (project_id, list_id, title, description, position, priority, start_date, due_date, due_done, cover, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$source['project_id'], $listId, $title, $source['description'], $position, $source['priority'], $source['start_date'], $source['due_date'], $source['due_done'], $source['cover'], $userId]);
+    $copyId = (int)$pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO card_labels (task_id, label_id) SELECT ?, label_id FROM card_labels WHERE task_id = ?')->execute([$copyId, $source['id']]);
+    $pdo->prepare('INSERT INTO card_members (task_id, user_id) SELECT ?, user_id FROM card_members WHERE task_id = ?')->execute([$copyId, $source['id']]);
+    $checklists = $pdo->prepare('SELECT id, title, position FROM checklists WHERE task_id = ?');
+    $checklists->execute([$source['id']]);
+    foreach ($checklists->fetchAll() as $checklist) {
+        $pdo->prepare('INSERT INTO checklists (task_id, title, position) VALUES (?, ?, ?)')->execute([$copyId, $checklist['title'], $checklist['position']]);
+        $pdo->prepare('INSERT INTO checklist_items (checklist_id, text, done, position, start_date, due_date, user_id) SELECT ?, text, 0, position, start_date, due_date, user_id FROM checklist_items WHERE checklist_id = ?')->execute([(int)$pdo->lastInsertId(), (int)$checklist['id']]);
+    }
+    return $copyId;
+}
+
+// Liste active d'un tableau que la personne peut ouvrir.
+function require_list(array $user, string $key = 'list_id'): array
+{
+    $stmt = db()->prepare('SELECT * FROM lists WHERE id = ? AND archived = 0');
+    $stmt->execute([post_int($key)]);
+    $list = $stmt->fetch();
+    if (!$list || !project_access((int)$list['project_id'], (int)$user['id'])) throw new RuntimeException('Cette liste est introuvable ou vous n’y avez pas accès.');
+    return $list;
+}
+
+function list_cards(int $listId): array
+{
+    $stmt = db()->prepare('SELECT * FROM tasks WHERE list_id = ? AND archived = 0 ORDER BY position, id');
+    $stmt->execute([$listId]);
+    return $stmt->fetchAll();
+}
+
 $pdo = db();
 
 try {
@@ -227,7 +261,7 @@ try {
                 throw $exception;
             }
             card_change_events($taskId, $before, ['title' => $title, 'description' => post_string('description', 2000), 'due_date' => $dueDate]);
-            if ($listId !== $oldListId) card_event($taskId, 'a déplacé cette carte de « ' . list_name($oldListId) . ' » vers « ' . list_name($listId) . ' »');
+            if ($listId !== $oldListId) card_event($taskId, 'a déplacé cette carte de « ' . list_name($oldListId) . ' » vers « ' . list_name($listId) . ' »', $oldListId);
             audit('update', 'task', $taskId);
             flash('success', 'Carte mise à jour.');
             redirect(route_url('', ['project' => $projectId]));
@@ -240,7 +274,7 @@ try {
             $fromList = $pdo->prepare('SELECT list_id FROM tasks WHERE id = ?');
             $fromList->execute([$taskId]);
             $fromListId = (int)$fromList->fetchColumn();
-            if ($fromListId !== $listId) card_event($taskId, 'a déplacé cette carte de « ' . list_name($fromListId) . ' » vers « ' . list_name($listId) . ' »');
+            if ($fromListId !== $listId) card_event($taskId, 'a déplacé cette carte de « ' . list_name($fromListId) . ' » vers « ' . list_name($listId) . ' »', $listId);
             $pdo->beginTransaction();
             try {
                 place_task($pdo, $taskId, $listId, max(0, post_int('position')));
@@ -299,17 +333,75 @@ try {
             $listId = post_int('list_id');
             $projectId = (int)(list_project_id($listId) ?? 0);
             if (!project_access($projectId, (int)$user['id'])) throw new RuntimeException('Accès refusé.');
-            $idsStmt = $pdo->prepare('SELECT id FROM lists WHERE project_id = ? AND id != ? ORDER BY position, id');
-            $idsStmt->execute([$projectId, $listId]);
-            $ids = array_map('intval', $idsStmt->fetchAll(PDO::FETCH_COLUMN));
-            array_splice($ids, min(max(0, post_int('position')), count($ids)), 0, [$listId]);
             $pdo->beginTransaction();
-            $update = $pdo->prepare('UPDATE lists SET position = ? WHERE id = ?');
-            foreach ($ids as $index => $id) $update->execute([$index, $id]);
+            place_list($pdo, $projectId, $listId, post_int('position'));
             $pdo->commit();
             audit('move', 'list', $listId);
             if ($isAjax) json_response(['ok' => true]);
             redirect(route_url('', ['project' => $projectId]));
+        case 'copy_list':
+            $list = require_list($user);
+            $projectId = (int)$list['project_id'];
+            $name = post_string('name', 120);
+            if ($name === '') throw new RuntimeException('Le titre de la liste est obligatoire.');
+            $position = array_search((int)$list['id'], array_map(static fn(array $item): int => (int)$item['id'], project_lists($projectId)), true);
+            $copies = [];
+            $pdo->beginTransaction();
+            $pdo->prepare('INSERT INTO lists (project_id, name, color) VALUES (?, ?, ?)')->execute([$projectId, $name, $list['color']]);
+            $listId = (int)$pdo->lastInsertId();
+            place_list($pdo, $projectId, $listId, (int)$position + 1);
+            foreach (list_cards((int)$list['id']) as $index => $card) $copies[] = copy_task($pdo, $card, $listId, $index, $card['title'], (int)$user['id']);
+            $pdo->commit();
+            audit('create', 'list', $listId);
+            foreach ($copies as $copyId) {
+                card_event($copyId, 'a copié cette carte avec la liste « ' . $list['name'] . ' »');
+                fire_automations($copyId, 'card_copied', 0, $user);
+            }
+            json_response(['ok' => true]);
+        case 'move_all_cards':
+            $from = require_list($user);
+            $to = require_list($user, 'to_list_id');
+            if ((int)$from['project_id'] !== (int)$to['project_id'] || $from['id'] === $to['id']) throw new RuntimeException('Liste invalide.');
+            $cards = list_cards((int)$from['id']);
+            $pdo->beginTransaction();
+            $next = $pdo->prepare('SELECT COALESCE(MAX(position), -1) + 1 FROM tasks WHERE list_id = ?');
+            $next->execute([(int)$to['id']]);
+            $position = (int)$next->fetchColumn();
+            $update = $pdo->prepare('UPDATE tasks SET list_id = ?, position = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
+            foreach ($cards as $card) $update->execute([(int)$to['id'], $position++, (int)$card['id']]);
+            $pdo->commit();
+            foreach ($cards as $card) {
+                card_event((int)$card['id'], 'a déplacé cette carte de « ' . $from['name'] . ' » vers « ' . $to['name'] . ' »', (int)$from['id']);
+                fire_automations((int)$card['id'], 'card_moved', (int)$to['id'], $user);
+            }
+            json_response(['ok' => true]);
+        case 'archive_all_cards':
+            $list = require_list($user);
+            foreach (list_cards((int)$list['id']) as $card) {
+                $pdo->prepare('UPDATE tasks SET archived = 1 WHERE id = ?')->execute([(int)$card['id']]);
+                card_event((int)$card['id'], 'a archivé cette carte');
+                fire_automations((int)$card['id'], 'card_archived', 0, $user);
+            }
+            json_response(['ok' => true]);
+        case 'sort_list':
+            $list = require_list($user);
+            $every = post_string('every', 10);
+            $by = post_string('by', 10);
+            if ($every !== '' && (!in_array($every, ['day', 'monday'], true) || !isset(LIST_SORTS[$by]))) throw new RuntimeException('Tri invalide.');
+            $pdo->beginTransaction();
+            $pdo->prepare('UPDATE lists SET sort_every = ?, sort_by = ?, sorted_on = ? WHERE id = ?')->execute($every === '' ? [null, null, null, (int)$list['id']] : [$every, $by, date('Y-m-d'), (int)$list['id']]);
+            // Trié tout de suite aussi : on voit le résultat sans attendre demain.
+            if ($every !== '') sort_list($pdo, (int)$list['id'], $by);
+            $pdo->commit();
+            audit('automation', 'project', (int)$list['project_id']);
+            json_response(['ok' => true]);
+        case 'set_list_pref':
+            $list = require_list($user);
+            $pref = post_string('pref', 10);
+            if (!in_array($pref, ['collapsed', 'pinned', 'watched'], true)) throw new RuntimeException('Réglage invalide.');
+            $pdo->prepare(db_insert_ignore_sql('list_prefs', 'list_id, user_id', '(?, ?)'))->execute([(int)$list['id'], (int)$user['id']]);
+            $pdo->prepare('UPDATE list_prefs SET ' . $pref . ' = ? WHERE list_id = ? AND user_id = ?')->execute([post_int('value') === 1 ? 1 : 0, (int)$list['id'], (int)$user['id']]);
+            json_response(['ok' => true]);
         case 'delete_list':
             $listId = post_int('list_id');
             $projectId = (int)(list_project_id($listId) ?? 0);
@@ -689,7 +781,9 @@ try {
             foreach ($mentioned as $mentionId) notify($mentionId, $taskId, 'mention', $user['name'] . ' vous a mentionné sur « ' . $cardTitle . ' » : ' . text_substr($body, 0, 140));
             $cardMembers = $pdo->prepare('SELECT user_id FROM card_members WHERE task_id = ?');
             $cardMembers->execute([$taskId]);
-            foreach ($cardMembers->fetchAll(PDO::FETCH_COLUMN) as $memberId) {
+            $cardMemberIds = array_map('intval', $cardMembers->fetchAll(PDO::FETCH_COLUMN));
+            notify_list_watchers($taskId, 'a commenté cette carte', 0, [...$mentioned, ...$cardMemberIds]);
+            foreach ($cardMemberIds as $memberId) {
                 if (!in_array((int)$memberId, $mentioned, true)) notify((int)$memberId, $taskId, 'comment', $user['name'] . ' a commenté « ' . $cardTitle . ' » : ' . text_substr($body, 0, 140));
             }
             fire_automations($taskId, 'comment_added', 0, $user);
@@ -731,17 +825,7 @@ try {
             $title = post_string('title', 160) ?: $sourceTask['title'];
             $pdo->beginTransaction();
             try {
-                $pdo->prepare('INSERT INTO tasks (project_id, list_id, title, description, position, priority, start_date, due_date, due_done, cover, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-                    ->execute([$sourceTask['project_id'], $sourceTask['list_id'], $title, $sourceTask['description'], 0, $sourceTask['priority'], $sourceTask['start_date'], $sourceTask['due_date'], $sourceTask['due_done'], $sourceTask['cover'], $user['id']]);
-                $copyId = (int)$pdo->lastInsertId();
-                $pdo->prepare('INSERT INTO card_labels (task_id, label_id) SELECT ?, label_id FROM card_labels WHERE task_id = ?')->execute([$copyId, $taskId]);
-                $pdo->prepare('INSERT INTO card_members (task_id, user_id) SELECT ?, user_id FROM card_members WHERE task_id = ?')->execute([$copyId, $taskId]);
-                $checklists = $pdo->prepare('SELECT id, title, position FROM checklists WHERE task_id = ?');
-                $checklists->execute([$taskId]);
-                foreach ($checklists->fetchAll() as $checklist) {
-                    $pdo->prepare('INSERT INTO checklists (task_id, title, position) VALUES (?, ?, ?)')->execute([$copyId, $checklist['title'], $checklist['position']]);
-                    $pdo->prepare('INSERT INTO checklist_items (checklist_id, text, done, position, start_date, due_date, user_id) SELECT ?, text, 0, position, start_date, due_date, user_id FROM checklist_items WHERE checklist_id = ?')->execute([(int)$pdo->lastInsertId(), (int)$checklist['id']]);
-                }
+                $copyId = copy_task($pdo, $sourceTask, (int)$sourceTask['list_id'], 0, $title, (int)$user['id']);
                 $position = $pdo->prepare('SELECT COUNT(*) FROM tasks WHERE list_id = ? AND archived = 0 AND id != ? AND (position < ? OR (position = ? AND id <= ?))');
                 $position->execute([$sourceTask['list_id'], $copyId, $sourceTask['position'], $sourceTask['position'], $taskId]);
                 place_task($pdo, $copyId, (int)$sourceTask['list_id'], (int)$position->fetchColumn());

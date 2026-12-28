@@ -5,7 +5,7 @@ const APP_NAME = 'Atlas';
 const APP_ENV = 'production';
 
 // À augmenter à chaque release : le tag GitHub doit porter le même numéro (v1.0.0 -> v1.1.0).
-const APP_VERSION = '1.13.3';
+const APP_VERSION = '1.13.5';
 // Dépôt GitHub des mises à jour, au format « proprietaire/depot ».
 const ATLAS_REPO = 'Sky1957/Atlas';
 // Fichiers des versions précédentes devenus inutiles : déplacés dans la sauvegarde s'ils sont encore là.
@@ -442,7 +442,8 @@ function enforce_session_limits(): void
         flash('error', 'Votre session a expiré.');
         redirect(route_url('login'));
     }
-    $_SESSION['last_activity'] = $now;
+    // L’accueil resté ouvert se met à jour seul : ce n’est pas une activité de la personne.
+    if (!isset($_GET['home'])) $_SESSION['last_activity'] = $now;
 }
 
 redirect_legacy_php_request();

@@ -10,7 +10,7 @@ defined('DISCORD_API') || define('DISCORD_API', 'https://discord.com/api/v10');
 const DISCORD_FILE_PREFIX = "<?php exit; ?>\n";
 const DISCORD_CALLS_PER_FLUSH = 5;
 const DISCORD_GROUP_SECONDS = 300;
-const DISCORD_READ_ACTIONS = ['read_notifications', 'get_card', 'get_whiteboard', 'save_whiteboard', 'upload_whiteboard_image', 'toggle_star', 'toggle_theme', 'save_theme', 'color_workspace', 'switch_workspace', ...TWOFA_ACTIONS];
+const DISCORD_READ_ACTIONS = ['read_notifications', 'get_card', 'get_whiteboard', 'save_whiteboard', 'upload_whiteboard_image', 'toggle_star', 'set_list_pref', 'toggle_theme', 'save_theme', 'color_workspace', 'switch_workspace', ...TWOFA_ACTIONS];
 
 /* ---------- Réglages et état ---------- */
 function discord_path(): string
@@ -261,9 +261,21 @@ function discord_send_activity(array &$state): void
         $items = array_merge($pending, discord_new_activity($cursors));
         if (!$items) return;
         $hasComment = false;
+        // Une liste entière déplacée, copiée ou archivée : une ligne pour toutes ses cartes, au lieu d'un bloc par carte.
+        $bulkKey = static fn(array $row): string => ($row['source'] ?? '') === 'card_events' && str_contains($row['text'], 'cette carte') ? $row['project_id'] . '|' . $row['author'] . '|' . $row['text'] : '';
+        $bulk = array_filter(array_count_values(array_map($bulkKey, $items)), static fn(int $count): bool => $count > 3);
+        unset($bulk['']);
+        $announced = [];
         foreach ($items as $row) {
             $projectId = (int)$row['project_id'];
             $taskId = (int)($row['task_id'] ?? 0);
+            $same = $bulkKey($row);
+            if (isset($bulk[$same])) {
+                if (isset($announced[$same])) { $cursors[$row['source']] = (int)$row['id']; continue; }
+                $announced[$same] = true;
+                $taskId = 0;
+                $row['text'] = str_replace('cette carte', $bulk[$same] . ' cartes', $row['text']);
+            }
             $key = $projectId . '-' . $taskId;
             $line = in_array($projectId, $state['excluded'], true) ? '' : ($row['line'] ?? discord_activity_line($row, $state));
             if ($line !== '') {

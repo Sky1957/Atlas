@@ -32,6 +32,7 @@ const PERMISSIONS = [
 const ACTION_PERMISSIONS = [
     'create_workspace' => ['create_workspaces'], 'delete_workspace' => ['create_workspaces'], 'color_workspace' => ['create_workspaces'],
     'create_list' => ['manage_lists'], 'rename_list' => ['manage_lists'], 'color_list' => ['manage_lists'], 'move_list' => ['manage_lists'], 'archive_list' => ['manage_lists'], 'restore_list' => ['manage_lists'], 'delete_list' => ['manage_lists', 'delete_cards'],
+    'copy_list' => ['manage_lists', 'create_cards'], 'move_all_cards' => ['edit_cards'], 'archive_all_cards' => ['edit_cards'], 'sort_list' => ['manage_automations'],
     'save_automation' => ['manage_automations'], 'toggle_automation' => ['manage_automations'], 'delete_automation' => ['manage_automations'],
     'save_whiteboard' => ['edit_whiteboard'], 'upload_whiteboard_image' => ['edit_whiteboard'],
     'create_task' => ['create_cards'], 'copy_card' => ['create_cards'],
@@ -463,7 +464,7 @@ function project_list(int $userId, string $role): array
     if ($workspaceId <= 0) return [];
     $key = $workspaceId . ':' . $userId . ':' . $role;
     if (isset($cache[$key])) return $cache[$key];
-    $select = "SELECT p.*, u.name AS owner_name, (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.archived = 0) AS task_count FROM projects p JOIN users u ON u.id = p.owner_id";
+    $select = "SELECT p.*, u.name AS owner_name FROM projects p JOIN users u ON u.id = p.owner_id";
     if ($role === 'admin') {
         $stmt = db()->prepare($select . ' WHERE p.workspace_id = ? ORDER BY p.created_at DESC, p.id DESC');
         $stmt->execute([$workspaceId]);
@@ -503,7 +504,7 @@ function is_fetch_request(): bool
 function project_lists(int $projectId, bool $archived = false): array
 {
     $pdo = db();
-    $stmt = $pdo->prepare('SELECT id, name, color, position FROM lists WHERE project_id = ? AND archived = ? ORDER BY position, id');
+    $stmt = $pdo->prepare('SELECT id, name, color, position, sort_every, sort_by FROM lists WHERE project_id = ? AND archived = ? ORDER BY position, id');
     $stmt->execute([$projectId, $archived ? 1 : 0]);
     $lists = $stmt->fetchAll();
     if (!$lists && !$archived) {
@@ -625,8 +626,10 @@ function render_card_front(array $task, array $labels, array $membersById): stri
     return $html . '</article>';
 }
 
-function card_event(int $taskId, string $text): void
+// $otherListId : l'autre liste concernée par un déplacement, pour prévenir aussi les personnes qui la suivent.
+function card_event(int $taskId, string $text, int $otherListId = 0): void
 {
+    notify_list_watchers($taskId, $text, $otherListId);
     try {
         db()->prepare('INSERT INTO card_events (task_id, user_id, text) VALUES (?, ?, ?)')->execute([$taskId, isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null, text_substr($text, 0, 500)]);
     } catch (Throwable $e) {
@@ -801,6 +804,103 @@ function card_details(int $taskId, array $user): array
     ];
 }
 
+/* ---------- Accueil ---------- */
+// Une carte est faite si elle est terminée ou si son échéance l’est, comme dans le Gantt.
+const CARD_DONE_SQL = '(t.completed = 1 OR (t.due_date IS NOT NULL AND t.due_done = 1))';
+
+// Repère de l’état de l’accueil, comme board_revision(). La minute y est pour les « il y a 5 min ».
+function home_revision(array $user, ?array $workspace, array $projects, array $starred): string
+{
+    return md5(json_encode([$user['name'], $user['role'], $user['permissions'], $workspace, $projects, $starred, date('YmdHi')]));
+}
+
+// Listes, membres et avancement de tous ces tableaux, en trois requêtes quel que soit leur nombre.
+// $projects vient de project_list() : seulement les tableaux que la personne peut ouvrir.
+function home_boards(array $projects): array
+{
+    $boards = [];
+    foreach ($projects as $project) $boards[(int)$project['id']] = ['lists' => [], 'members' => [], 'total' => 0, 'done' => 0, 'late' => 0, 'next' => null];
+    if (!$boards) return [];
+    $in = implode(',', array_keys($boards));
+    foreach (db()->query("SELECT id, project_id, name FROM lists WHERE project_id IN ($in) AND archived = 0 ORDER BY position, id")->fetchAll() as $list) {
+        $boards[(int)$list['project_id']]['lists'][(int)$list['id']] = ['name' => $list['name'], 'total' => 0, 'done' => 0, 'late' => 0];
+    }
+    $done = CARD_DONE_SQL;
+    $stmt = db()->prepare("SELECT t.project_id, t.list_id, COUNT(*) AS total, SUM(CASE WHEN $done THEN 1 ELSE 0 END) AS done, SUM(CASE WHEN t.due_date < ? AND NOT $done THEN 1 ELSE 0 END) AS late, MIN(CASE WHEN t.due_date >= ? AND NOT $done THEN t.due_date END) AS next_due FROM tasks t WHERE t.project_id IN ($in) AND t.archived = 0 GROUP BY t.project_id, t.list_id");
+    $stmt->execute([date('Y-m-d'), date('Y-m-d')]);
+    foreach ($stmt->fetchAll() as $row) {
+        $board = &$boards[(int)$row['project_id']];
+        if (!isset($board['lists'][(int)$row['list_id']])) continue; // liste archivée
+        foreach (['total', 'done', 'late'] as $key) {
+            $board['lists'][(int)$row['list_id']][$key] = (int)$row[$key];
+            $board[$key] += (int)$row[$key];
+        }
+        if ($row['next_due'] !== null && ($board['next'] === null || $row['next_due'] < $board['next'])) $board['next'] = $row['next_due'];
+    }
+    unset($board);
+    foreach (db()->query("SELECT pm.project_id, u.name, u.avatar FROM project_members pm JOIN users u ON u.id = pm.user_id WHERE pm.project_id IN ($in) AND u.is_active = 1 ORDER BY u.name")->fetchAll() as $member) {
+        $boards[(int)$member['project_id']]['members'][] = $member;
+    }
+    return $boards;
+}
+
+// Cartes à faire confiées à la personne, les plus pressées d’abord.
+function home_cards(int $userId, array $projectIds): array
+{
+    if (!$projectIds) return [];
+    $stmt = db()->prepare('SELECT t.id, t.title, t.due_date, t.due_done, p.id AS project_id, p.name AS project_name, p.color AS project_color, l.name AS list_name FROM tasks t JOIN card_members cm ON cm.task_id = t.id JOIN projects p ON p.id = t.project_id JOIN lists l ON l.id = t.list_id WHERE cm.user_id = ? AND t.project_id IN (' . implode(',', $projectIds) . ') AND t.archived = 0 AND l.archived = 0 AND NOT ' . CARD_DONE_SQL . ' ORDER BY CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.id DESC');
+    $stmt->execute([$userId]);
+    return $stmt->fetchAll();
+}
+
+function home_card_group(?string $due): string
+{
+    if (!$due) return 'Sans échéance';
+    if ($due < date('Y-m-d')) return 'En retard';
+    if ($due === date('Y-m-d')) return 'Aujourd’hui';
+    return $due <= date('Y-m-d', strtotime('+7 days')) ? 'Dans les 7 jours' : 'Plus tard';
+}
+
+// Derniers changements et commentaires. Ceux d’une même personne sur une même carte, à la suite, ne font qu’une ligne.
+function home_activity(array $projectIds, int $limit = 8): array
+{
+    if (!$projectIds) return [];
+    $rows = [];
+    foreach (['card_events' => 'text', 'comments' => 'body'] as $table => $column) {
+        $sql = "SELECT x.id, x.$column AS text, x.created_at, x.user_id, x.task_id, t.title, t.project_id, u.name, u.avatar FROM $table x JOIN tasks t ON t.id = x.task_id LEFT JOIN users u ON u.id = x.user_id WHERE t.project_id IN (" . implode(',', $projectIds) . ') ORDER BY x.id DESC LIMIT 40';
+        foreach (db()->query($sql)->fetchAll() as $row) $rows[] = $row + ['comment' => $table === 'comments'];
+    }
+    usort($rows, static fn(array $a, array $b): int => [$b['created_at'], $b['id']] <=> [$a['created_at'], $a['id']]);
+    $lines = [];
+    foreach ($rows as $row) {
+        $last = array_key_last($lines);
+        if ($last !== null && !$row['comment'] && !$lines[$last]['comment'] && $lines[$last]['task_id'] === $row['task_id'] && $lines[$last]['user_id'] === $row['user_id']) {
+            $lines[$last]['count']++;
+            continue;
+        }
+        if (count($lines) === $limit) break;
+        $lines[] = $row + ['count' => 1];
+    }
+    return $lines;
+}
+
+// « il y a 5 min ». $now vient de la base : son horloge n’a pas toujours le fuseau de PHP (SQLite est en UTC).
+function format_ago(string $date, string $now): string
+{
+    $seconds = max(0, strtotime($now . ' UTC') - strtotime($date . ' UTC'));
+    if ($seconds < 60) return 'à l’instant';
+    if ($seconds < 3600) return 'il y a ' . intdiv($seconds, 60) . ' min';
+    if ($seconds < 86400) return 'il y a ' . intdiv($seconds, 3600) . ' h';
+    if ($seconds < 172800) return 'hier';
+    if ($seconds < 604800) return 'il y a ' . intdiv($seconds, 86400) . ' jours';
+    return 'le ' . format_date(date('Y-m-d', time() - $seconds));
+}
+
+function count_label(int $count, string $one, string $many): string
+{
+    return $count . ' ' . ($count > 1 ? $many : $one);
+}
+
 /* ---------- Notifications ---------- */
 function notify(int $userId, ?int $taskId, string $type, string $text): void
 {
@@ -808,6 +908,28 @@ function notify(int $userId, ?int $taskId, string $type, string $text): void
     if ($userId <= 0 || (!in_array($type, ['due', 'update'], true) && $userId === $actorId)) return;
     try {
         db()->prepare('INSERT INTO notifications (user_id, actor_id, task_id, type, text) VALUES (?, ?, ?, ?, ?)')->execute([$userId, $actorId, $taskId, $type, text_substr($text, 0, 600)]);
+    } catch (Throwable $e) {
+        atlas_debug_log($e);
+    }
+}
+
+// Prévient les personnes qui suivent la liste de cette carte. Un avis non lu sur la même carte est remplacé : une seule ligne par carte.
+function notify_list_watchers(int $taskId, string $text, int $otherListId = 0, array $except = []): void
+{
+    $actorId = (int)($_SESSION['user_id'] ?? 0);
+    try {
+        // Une personne retirée du tableau garde ses réglages, mais n'est plus prévenue.
+        $stmt = db()->prepare("SELECT DISTINCT lp.user_id, t.title FROM tasks t JOIN list_prefs lp ON lp.watched = 1 AND lp.list_id IN (t.list_id, ?) JOIN projects p ON p.id = t.project_id JOIN users u ON u.id = lp.user_id AND u.is_active = 1 WHERE t.id = ? AND lp.user_id != ? AND (u.role = 'admin' OR EXISTS (SELECT 1 FROM project_members pm JOIN workspace_members wm ON wm.user_id = pm.user_id AND wm.workspace_id = p.workspace_id WHERE pm.project_id = p.id AND pm.user_id = lp.user_id))");
+        $stmt->execute([$otherListId, $taskId, $actorId]);
+        $watchers = $stmt->fetchAll();
+        if (!$watchers) return;
+        $card = 'la carte « ' . $watchers[0]['title'] . ' »';
+        $message = user_name($actorId) . ' ' . (str_contains($text, 'cette carte') ? str_replace('cette carte', $card, $text) : $text . ' sur ' . $card);
+        foreach ($watchers as $watcher) {
+            if (in_array((int)$watcher['user_id'], $except, true)) continue;
+            db()->prepare("DELETE FROM notifications WHERE user_id = ? AND task_id = ? AND type = 'watch' AND read_at IS NULL")->execute([(int)$watcher['user_id'], $taskId]);
+            notify((int)$watcher['user_id'], $taskId, 'watch', $message);
+        }
     } catch (Throwable $e) {
         atlas_debug_log($e);
     }
@@ -917,12 +1039,82 @@ function place_task(PDO $pdo, int $taskId, int $listId, int $position): void
     }
 }
 
+// Place une liste parmi celles qu'on voit ; les listes archivées restent à la fin.
+function place_list(PDO $pdo, int $projectId, int $listId, int $position): void
+{
+    $stmt = $pdo->prepare('SELECT id FROM lists WHERE project_id = ? AND id != ? ORDER BY archived, position, id');
+    $stmt->execute([$projectId, $listId]);
+    $ids = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+    array_splice($ids, min(max(0, $position), count($ids)), 0, [$listId]);
+    $update = $pdo->prepare('UPDATE lists SET position = ? WHERE id = ?');
+    foreach ($ids as $index => $id) $update->execute([$index, $id]);
+}
+
+// Réglages personnels des listes d'un tableau : [liste => ['collapsed' => 0, 'pinned' => 1, 'watched' => 0]].
+function list_prefs(int $projectId, int $userId): array
+{
+    $stmt = db()->prepare('SELECT lp.list_id, lp.collapsed, lp.pinned, lp.watched FROM list_prefs lp JOIN lists l ON l.id = lp.list_id WHERE l.project_id = ? AND lp.user_id = ?');
+    $stmt->execute([$projectId, $userId]);
+    $prefs = [];
+    foreach ($stmt->fetchAll() as $row) $prefs[(int)$row['list_id']] = $row;
+    return $prefs;
+}
+
+/* ---------- Tri automatique des listes ---------- */
+const LIST_SORTS = ['due' => 'échéance', 'name' => 'nom', 'newest' => 'plus récentes d’abord', 'oldest' => 'plus anciennes d’abord'];
+
+function sort_list(PDO $pdo, int $listId, string $by): void
+{
+    $stmt = $pdo->prepare('SELECT id, title, due_date FROM tasks WHERE list_id = ? AND archived = 0 ORDER BY position, id');
+    $stmt->execute([$listId]);
+    $cards = $stmt->fetchAll();
+    $collator = $by === 'name' && class_exists('Collator') ? new Collator('fr_FR') : null;
+    usort($cards, static fn(array $a, array $b): int => match ($by) {
+        'due' => ($a['due_date'] ?? '9999') <=> ($b['due_date'] ?? '9999'),
+        'name' => $collator ? $collator->compare($a['title'], $b['title']) : strnatcasecmp($a['title'], $b['title']),
+        'newest' => (int)$b['id'] <=> (int)$a['id'],
+        default => (int)$a['id'] <=> (int)$b['id'],
+    });
+    $update = $pdo->prepare('UPDATE tasks SET position = ? WHERE id = ?');
+    foreach ($cards as $index => $card) $update->execute([$index, (int)$card['id']]);
+}
+
+// Atlas n'a pas de tâche de fond : le tri du jour se fait à la première ouverture du tableau, avant de l'afficher.
+// Une page restée ouverte la redemande d'elle-même à minuit (board_revision).
+function run_list_sorts(int $projectId): void
+{
+    try {
+        $pdo = db();
+        $since = ['day' => date('Y-m-d'), 'monday' => date('Y-m-d', strtotime('monday this week'))];
+        $stmt = $pdo->prepare('SELECT id, sort_every, sort_by, sorted_on FROM lists WHERE project_id = ? AND sort_every IS NOT NULL AND archived = 0');
+        $stmt->execute([$projectId]);
+        $sorted = false;
+        foreach ($stmt->fetchAll() as $list) {
+            $day = $since[$list['sort_every']] ?? '';
+            if ($day === '' || (string)$list['sorted_on'] >= $day) continue;
+            // Deux pages ouvertes en même temps : une seule fait le tri.
+            $claim = $pdo->prepare('UPDATE lists SET sorted_on = ? WHERE id = ? AND (sorted_on IS NULL OR sorted_on < ?)');
+            $claim->execute([date('Y-m-d'), (int)$list['id'], $day]);
+            if ($claim->rowCount() === 0) continue;
+            $pdo->beginTransaction();
+            sort_list($pdo, (int)$list['id'], (string)$list['sort_by']);
+            $pdo->commit();
+            $sorted = true;
+        }
+        if ($sorted) touch_board($projectId);
+    } catch (Throwable $e) {
+        if (db()->inTransaction()) db()->rollBack();
+        atlas_debug_log($e);
+    }
+}
+
 /* ---------- Automatisations (règles et boutons de carte) ---------- */
 // Se lit « Quand [une personne] … ». Une nouvelle interaction : l’ajouter ici, puis appeler fire_automations() dans action.php.
 const AUTOMATION_TRIGGERS = [
     'button_pressed' => 'appuie sur un bouton',
     'card_created' => 'ajoute une carte',
     'card_moved' => 'déplace une carte',
+    'card_entered' => 'ajoute une carte ou en déplace une',
     'card_copied' => 'copie une carte',
     'card_renamed' => 'renomme une carte',
     'description_changed' => 'modifie la description d’une carte',
@@ -953,7 +1145,7 @@ const AUTOMATION_TRIGGERS = [
 ];
 // Ce que la règle peut préciser ; l’identifiant choisi est dans automations.trigger_list_id (0 = n’importe lequel).
 const AUTOMATION_TARGETS = [
-    'card_created' => 'list', 'card_moved' => 'list',
+    'card_created' => 'list', 'card_moved' => 'list', 'card_entered' => 'list',
     'label_added' => 'label', 'label_removed' => 'label',
     'member_added' => 'member', 'member_removed' => 'member',
     'button_pressed' => 'button',
@@ -1049,7 +1241,7 @@ function run_automation_actions(int $taskId, array $actions, array $user, string
                     $pdo->beginTransaction();
                     place_task($pdo, $taskId, (int)$action['list_id'], PHP_INT_MAX);
                     $pdo->commit();
-                    card_event($taskId, 'a déplacé cette carte vers « ' . list_name_of((int)$action['list_id']) . ' » (' . $origin . ')');
+                    card_event($taskId, 'a déplacé cette carte vers « ' . list_name_of((int)$action['list_id']) . ' » (' . $origin . ')', (int)$task['list_id']);
                     $fired[] = ['card_moved', (int)$action['list_id']];
                 }
                 break;
@@ -1131,6 +1323,7 @@ function run_automation_actions(int $taskId, array $actions, array $user, string
                 break;
             case 'comment':
                 $pdo->prepare('INSERT INTO comments (task_id, user_id, body) VALUES (?, ?, ?)')->execute([$taskId, $user['id'], $action['text']]);
+                notify_list_watchers($taskId, 'a commenté cette carte');
                 $fired[] = ['comment_added', 0];
                 break;
             case 'archive':
@@ -1167,7 +1360,8 @@ function fire_automations(int $taskId, string $trigger, int $targetId, array $us
         $projectId = (int)task_project_id($taskId);
         $ran = false;
         foreach (board_automations($projectId, 'rule') as $rule) {
-            if (!$rule['enabled'] || $rule['trigger_type'] !== $trigger) continue;
+            $matches = $rule['trigger_type'] === $trigger || ($rule['trigger_type'] === 'card_entered' && in_array($trigger, ['card_created', 'card_moved'], true));
+            if (!$rule['enabled'] || !$matches) continue;
             if ($rule['trigger_list_id'] > 0 && $rule['trigger_list_id'] !== $targetId) continue;
             if ($rule['trigger_user_id'] > 0 && $rule['trigger_user_id'] !== (int)$user['id']) continue;
             if (isset($done[$taskId][$rule['id']])) continue;

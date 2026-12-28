@@ -493,7 +493,7 @@
   search?.addEventListener('input', () => {
     if (window.atlasFilter) { window.atlasFilter(); return; }
     const term = search.value.toLowerCase().trim();
-    $$('[data-card], [data-search-item]').forEach((item) => { item.hidden = Boolean(term) && !item.textContent.toLowerCase().includes(term); });
+    $$('[data-card], [data-search-item]').forEach((item) => { item.hidden = Boolean(term) && !(item.dataset.searchItem || item.textContent).toLowerCase().includes(term); });
   });
 
   document.addEventListener('keydown', (event) => {
@@ -558,6 +558,49 @@
   /* ================================================================== */
   /* Tableau (listes, cartes, glisser-déposer)                          */
   /* ================================================================== */
+  /* ---------- Accueil : mise à jour en direct et favoris ---------- */
+  const home = $('[data-home]');
+  if (home) {
+    let homeTimer = 0;
+    let homeCheck = 0;
+    const checkHome = async () => {
+      if (document.hidden || writes.pending) return;
+      const check = ++homeCheck;
+      const { count } = writes;
+      try {
+        const response = await fetch(`${location.pathname}?${new URLSearchParams({ home: 1, rev: home.dataset.rev })}`, { credentials: 'same-origin', redirect: 'manual', headers: { 'X-Requested-With': 'fetch' } });
+        const page = response.status === 200 ? new DOMParser().parseFromString(await response.text(), 'text/html') : null;
+        const fresh = page && $('[data-home]', page);
+        if (check !== homeCheck || count !== writes.count) return;
+        // Session expirée, droits ou espace changés : la page rechargée le montre, sans couper une saisie.
+        if (response.type === 'opaqueredirect' || (fresh && (page.body.dataset.deny !== document.body.dataset.deny || fresh.dataset.workspace !== home.dataset.workspace))) { if ($$('.modal-backdrop').every((modal) => modal.hidden)) location.reload(); return; }
+        if (!fresh) return;
+        home.dataset.rev = fresh.dataset.rev;
+        $$('[data-live]').forEach((region) => {
+          const next = $(`[data-live="${region.dataset.live}"]`, page);
+          if (!next || next.innerHTML === region.innerHTML) return;
+          const active = region.contains(document.activeElement) ? document.activeElement : null;
+          const same = active && (active.dataset.star ? `[data-star="${active.dataset.star}"]` : active.matches('a') ? `a[href="${CSS.escape(active.getAttribute('href'))}"]` : 'summary');
+          const opened = Boolean($('details[open]', region));
+          region.replaceChildren(...document.importNode(next, true).childNodes);
+          const details = $('details', region);
+          if (details) details.open = opened;
+          if (same) $(same, region)?.focus({ preventScroll: true });
+          repairStyles(region);
+        });
+        if (search?.value) search.dispatchEvent(new Event('input'));
+      } catch (error) { /* hors ligne : nouvel essai au prochain passage */ }
+    };
+    const homeLoop = async () => { clearTimeout(homeTimer); await checkHome(); clearTimeout(homeTimer); homeTimer = setTimeout(homeLoop, 3000); };
+    writes.done = homeLoop;
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) homeLoop(); });
+    homeTimer = setTimeout(homeLoop, 3000);
+    home.addEventListener('click', (event) => {
+      const star = event.target.closest('[data-star]');
+      if (star) api({ action: 'toggle_star', project_id: star.dataset.star }).catch((error) => toast(error.message));
+    });
+  }
+
   const board = $('[data-board]');
   if (!board) return;
   const projectId = board.dataset.project;
@@ -590,8 +633,7 @@
   // Code de couleur d'un nom de LABEL_COLORS, lu dans la feuille de style.
   const labelHex = (key) => { if (isHex(key)) return key; const probe = el('i', { class: `lc-${key}` }); document.body.append(probe); const hex = getComputedStyle(probe).getPropertyValue('--lc').trim(); probe.remove(); return hex; };
   const refreshCounts = () => $$('[data-list]', canvas).forEach((list) => {
-    const count = $('[data-list-count]', list);
-    if (count) count.textContent = String($$('[data-card]', list).length);
+    $$('[data-list-count]', list).forEach((count) => { count.textContent = String($$('[data-card]', list).length); });
   });
   const listOptions = (listId) => $$(`#cardModal [data-cd-list] option[value="${listId}"]`);
   const memberById = (id) => boardData.members.find((member) => member.id === Number(id));
@@ -1463,7 +1505,111 @@
     cards.scrollTop = cards.scrollHeight;
     $('textarea', form).focus();
   };
+  /* ---------- Réglages personnels d'une liste : réduite, épinglée, suivie ---------- */
+  // Une liste épinglée reste visible des deux côtés pendant le défilement. Sans assez de place (téléphone), les dernières défilent normalement.
+  const layoutPins = () => {
+    const pinned = $$(':scope > [data-list][data-pinned="1"]', canvas);
+    let room = canvas.clientWidth * 0.6;
+    const stuck = pinned.filter((list) => { room -= list.offsetWidth + 12; return room >= 0; });
+    pinned.forEach((list) => list.classList.toggle('is-stuck', stuck.includes(list)));
+    const width = (lists) => lists.reduce((sum, list) => sum + list.offsetWidth + 12, 0);
+    stuck.forEach((list, index) => { list.style.setProperty('--pin-left', `${width(stuck.slice(0, index))}px`); list.style.setProperty('--pin-right', `${width(stuck.slice(index + 1))}px`); });
+  };
+  window.addEventListener('resize', layoutPins);
+  const LIST_STATE = ['collapsed', 'pinned', 'watched', 'sort'];
+  const setListPref = (list, pref, value) => {
+    list.dataset[pref] = value ? '1' : '0';
+    layoutPins();
+    api({ action: 'set_list_pref', list_id: list.dataset.listId, pref, value: value ? 1 : 0 }).catch((error) => { list.dataset[pref] = value ? '0' : '1'; layoutPins(); toast(error.message); });
+  };
+  const sortNames = { day: 'Chaque jour', monday: 'Chaque lundi' };
+  // Le menu est rempli à l'ouverture : ses textes dépendent de l'état de la liste.
+  const fillListMenu = (list) => {
+    const menu = $('.list-menu', list);
+    $('[data-list-pref="pinned"]', menu).textContent = list.dataset.pinned === '1' ? 'Désépingler la liste' : 'Épingler la liste';
+    $('[data-list-pref="watched"]', menu).textContent = list.dataset.watched === '1' ? 'Ne plus suivre' : 'Suivre';
+    const [every, by] = list.dataset.sort.split(':');
+    $$('[data-list-sort]', menu).forEach((button) => {
+      const active = button.dataset.listSort === every;
+      button.classList.toggle('is-active', active);
+      button.textContent = active ? `${sortNames[every]} : tri par ${boardData.list_sorts[by]}` : `${sortNames[button.dataset.listSort]}, trier par…`;
+    });
+    const current = list.style.getPropertyValue('--list-color').trim();
+    const save = (color) => {
+      paintList(list, color);
+      apiOrReload({ action: 'color_list', list_id: list.dataset.listId, color }).then(() => { const item = boardData.lists.find((entry) => String(entry.id) === list.dataset.listId); if (item) item.color = color; if (isGantt()) renderGantt(); }).catch(() => {});
+    };
+    $('[data-list-colors]', menu).replaceChildren(
+      colorGrid(Object.keys(labelColors).find((key) => labelHex(key) === current) || current, (color, final) => { const hex = isHex(color) ? color : labelHex(color); if (final) save(hex); else paintList(list, hex); $('.list-uncolor', menu).disabled = false; }),
+      el('button', { type: 'button', class: 'list-uncolor', disabled: !current, icon: 'close', text: 'Retirer la couleur', onclick: () => { save(''); closeMenus(); } }));
+    placeListMenu(list);
+  };
+  // Placé par rapport à la fenêtre : le tableau défile et couperait un menu aussi long. Il suit sa liste, et se ferme quand elle sort de l'écran.
+  const placeListMenu = (list) => {
+    const panel = $('.list-menu .dropdown-panel', list);
+    if (isMobile()) { panel.style.cssText = ''; return; }
+    const rect = $('.list-menu summary', list).getBoundingClientRect();
+    const area = canvas.getBoundingClientRect();
+    if (rect.right < area.left || rect.left > area.right) { closeMenus(); return; }
+    panel.style.cssText = `position:fixed;top:0;left:${Math.max(8, Math.min(rect.left, window.innerWidth - 300))}px;max-height:${window.innerHeight - 16}px`;
+    panel.style.top = `${Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - panel.offsetHeight - 8))}px`;
+  };
+  const followListMenu = () => { const list = $('.list-menu[open]', canvas)?.closest('[data-list]'); if (list) placeListMenu(list); };
+  canvas.addEventListener('scroll', followListMenu);
+  window.addEventListener('resize', followListMenu);
+  const listAnchor = (list) => $('.list-menu-button[aria-label="Actions de la liste"]', list);
+  const listForm = (button, submit, ...fields) => el('form', { class: 'stack-form', onsubmit: (event) => { event.preventDefault(); submit().then(closePopover).catch((error) => toast(error.message)); } }, ...fields, el('button', { type: 'submit', class: 'button primary', text: button }));
+  const bindListMenu = (list) => {
+    const on = (selector, handler) => $$(selector, list).forEach((button) => button.addEventListener('click', () => { closeMenus(); handler(button); }));
+    const send = (action, fields = {}) => api({ action, list_id: list.dataset.listId, ...fields });
+    const name = () => $('[data-list-rename]', list).value;
+    // Ouvert et rempli dans le même temps : l'évènement toggle arrive trop tard, le menu s'afficherait vide un instant.
+    $('.list-menu summary', list).addEventListener('click', (event) => { const menu = event.currentTarget.parentElement; if (menu.open) return; event.preventDefault(); menu.open = true; fillListMenu(list); });
+    on('[data-list-pref]', (button) => {
+      const pref = button.dataset.listPref;
+      setListPref(list, pref, list.dataset[pref] !== '1');
+      if (pref === 'collapsed') $(list.dataset.collapsed === '1' ? '.list-strip' : '.list-header [data-list-pref]', list).focus();
+      if (pref === 'watched' && list.dataset.watched === '1') toast2('Vous recevrez un avis dans la cloche quand une carte de cette liste change.');
+    });
+    on('[data-copy-list]', () => {
+      const title = el('input', { value: name(), maxlength: '120', required: true });
+      openPopover(listAnchor(list), 'Copier la liste', listForm('Copier', () => send('copy_list', { name: title.value.trim() }), el('label', {}, 'Nom de la copie', title)));
+      title.select();
+    });
+    on('[data-move-list]', () => {
+      const lists = $$(':scope > [data-list]', canvas);
+      const position = el('select', {}, lists.map((item, index) => el('option', { value: String(index), selected: item === list, text: `${index + 1}${item === list ? ' (actuelle)' : ''}` })));
+      openPopover(listAnchor(list), 'Déplacer la liste', listForm('Déplacer', () => send('move_list', { position: position.value }), el('label', {}, 'Position', position)));
+    });
+    on('[data-move-all]', () => {
+      const others = $$(':scope > [data-list]', canvas).filter((item) => item !== list);
+      if (!$('[data-card]', list)) { toast2('Cette liste est vide.'); return; }
+      const target = el('select', {}, others.map((item) => el('option', { value: item.dataset.listId, text: $('[data-list-rename]', item).value })));
+      openPopover(listAnchor(list), 'Déplacer toutes les cartes', others.length ? listForm('Déplacer', () => send('move_all_cards', { to_list_id: target.value }), el('label', {}, 'Vers la liste', target)) : el('p', { class: 'muted-block', text: 'Ce tableau n’a pas d’autre liste.' }));
+    });
+    on('[data-archive-all]', () => {
+      const count = $$('[data-card]', list).length;
+      if (!count) { toast2('Cette liste est vide.'); return; }
+      openConfirmation(`Archiver ${count > 1 ? `les ${count} cartes` : 'la carte'} de « ${name()} » ? Elles restent dans Menu du tableau, Éléments archivés.`, () => send('archive_all_cards').catch((error) => toast(error.message)));
+    });
+    on('[data-list-rule]', (button) => {
+      autoTab = 'rule';
+      openAutoEditor({ kind: 'rule', name: '', trigger_type: button.dataset.listRule || 'card_completed', trigger_list_id: button.dataset.listRule ? Number(list.dataset.listId) : 0, trigger_user_id: 0, actions: [{ type: 'add_label' }] });
+      openModal(autoModal);
+      $('.auto-editor', autoModal)?.scrollIntoView({ block: 'nearest' });
+    });
+    on('[data-list-sort]', (button) => {
+      const every = button.dataset.listSort;
+      const [current, by] = list.dataset.sort.split(':');
+      const criterion = el('select', {}, Object.entries(boardData.list_sorts).map(([value, text]) => el('option', { value, text: text[0].toUpperCase() + text.slice(1), selected: value === by })));
+      const save = (fields) => send('sort_list', fields).then(() => { list.dataset.sort = fields.every ? `${fields.every}:${fields.by}` : ''; });
+      const form = listForm('Trier', () => save({ every, by: criterion.value }), el('label', {}, 'Critère', criterion), el('small', { text: `Trié maintenant, puis ${sortNames[every].toLowerCase()} à la première ouverture du tableau.` }));
+      if (current === every) form.append(el('button', { type: 'button', class: 'button secondary', text: 'Arrêter ce tri', onclick: () => save({ every: '' }).then(closePopover).catch((error) => toast(error.message)) }));
+      openPopover(listAnchor(list), `${sortNames[every]}, trier par`, form);
+    });
+  };
   const bindList = (list) => {
+    bindListMenu(list);
     $$('[data-open-composer]', list).forEach((button) => button.addEventListener('click', () => openComposer(list)));
     $('[data-close-composer]', list)?.addEventListener('click', () => closeComposer(list));
     const form = $('[data-card-composer]', list);
@@ -1504,6 +1650,7 @@
       if (name === titleInput.dataset.saved) return;
       apiOrReload({ action: 'rename_list', list_id: list.dataset.listId, name }).then(() => {
         titleInput.dataset.saved = name;
+        $('[data-strip-name]', list).textContent = name;
         listOptions(list.dataset.listId).forEach((option) => { option.textContent = name; });
       }).catch(() => {});
     });
@@ -1517,17 +1664,6 @@
         toast2('Liste archivée. Retrouvez-la dans Menu du tableau, Éléments archivés.');
       }).catch(() => {});
     });
-    $('[data-color-list]', list)?.addEventListener('click', () => {
-      closeMenus();
-      const current = list.style.getPropertyValue('--list-color').trim();
-      const save = (color) => {
-        paintList(list, color);
-        apiOrReload({ action: 'color_list', list_id: list.dataset.listId, color }).then(() => { const item = boardData.lists.find((entry) => String(entry.id) === list.dataset.listId); if (item) item.color = color; if (isGantt()) renderGantt(); }).catch(() => {});
-      };
-      openPopover($('.list-menu-button', list), 'Couleur de la liste', el('div', { class: 'stack-form' },
-        colorGrid(current, (color, final) => { const hex = isHex(color) ? color : labelHex(color); if (final) save(hex); else paintList(list, hex); }),
-        current ? el('button', { type: 'button', class: 'button secondary', text: 'Retirer la couleur', onclick: () => { save(''); closePopover(); } }) : null));
-    });
     $('[data-delete-list]', list)?.addEventListener('click', () => {
       closeMenus();
       const count = $$('[data-card]', list).length;
@@ -1540,6 +1676,7 @@
     });
   };
   $$('[data-list]', canvas).forEach(bindList);
+  layoutPins();
 
   /* ---------- Ajout d'une liste ---------- */
   const listComposer = $('[data-list-composer]', canvas);
@@ -1564,6 +1701,10 @@
       if (!template) { location.reload(); return; }
       const list = template.cloneNode(true);
       list.dataset.listId = data.list.id;
+      Object.assign(list.dataset, { collapsed: '0', pinned: '0', watched: '0', sort: '' });
+      list.classList.remove('is-stuck');
+      paintList(list, '');
+      $('[data-strip-name]', list).textContent = data.list.name;
       $$('[data-card]', list).forEach((item) => item.remove());
       const title = $('[data-list-rename]', list);
       title.value = data.list.name;
@@ -1617,7 +1758,8 @@
   }) || null;
   const updatePlaceholder = (point) => {
     if (drag.type === 'card') {
-      const lists = $$('[data-list]', canvas).filter((item) => !item.hidden);
+      // Les listes épinglées passent devant les autres : elles sont testées en premier.
+      const lists = $$('[data-list]', canvas).filter((item) => !item.hidden).sort((a, b) => b.matches('.is-stuck') - a.matches('.is-stuck'));
       let list = lists.find((item) => { const rect = item.getBoundingClientRect(); return point.clientX >= rect.left && point.clientX <= rect.right; });
       if (!list) list = lists.reduce((best, item) => { const rect = item.getBoundingClientRect(); const distance = Math.abs(point.clientX - (rect.left + rect.width / 2)); return !best || distance < best.distance ? { item, distance } : best; }, null)?.item;
       if (!list) return;
@@ -1787,16 +1929,18 @@
         $('[data-list-cards]', list).replaceChildren();
         bindList(list); bindMenus(list);
       }
-      syncListColor(list, freshList);
+      if (!$('.color-free input:focus', list)) syncListColor(list, freshList);
+      LIST_STATE.forEach((key) => { list.dataset[key] = freshList.dataset[key]; });
       const input = $('[data-list-rename]', list);
       const name = $('[data-list-rename]', freshList).value;
       if (name !== input.dataset.saved) {
         if (document.activeElement === input) complete = false;
-        else { input.value = name; input.dataset.saved = name; }
+        else { input.value = name; input.dataset.saved = name; $('[data-strip-name]', list).textContent = name; }
       }
       return list;
     });
     lists.forEach((list, index) => placeAt(canvas, list, index));
+    layoutPins();
     const kept = new Set();
     freshLists.forEach((freshList, index) => {
       const cards = $('[data-list-cards]', lists[index]);

@@ -132,23 +132,96 @@ body.is-board .main-content > .flash { position: fixed; z-index: 95; left: 50%; 
 body.is-board .main-content > .flash.is-closing { transform: translate(-50%, -6px); }
 .flash-toast { position: fixed; z-index: 100; left: 50%; bottom: 24px; top: auto; transform: translateX(-50%); width: auto; max-width: calc(100% - 32px); }
 
-/* ---------- Accueil : tuiles de tableaux ---------- */
-.home-heading { display: flex; align-items: center; gap: 16px; padding-bottom: 24px; margin-bottom: 24px; border-bottom: 1px solid var(--border); }
-.home-heading p { color: var(--text-subtle); margin-top: 4px; }
-.home-title { display: flex; align-items: center; gap: 10px; margin: 8px 0 16px; font-size: 16px; }
-.board-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(194px, 1fr)); gap: 16px; margin-bottom: 36px; }
-.board-tile { position: relative; display: flex; flex-direction: column; justify-content: space-between; height: 96px; padding: 8px 10px; border-radius: 8px; background: linear-gradient(135deg, var(--tile-color), color-mix(in srgb, var(--tile-color) 65%, #000)); color: #fff; text-decoration: none !important; overflow: hidden; box-shadow: var(--shadow-card); }
-.board-tile::after { content: ""; position: absolute; inset: 0; background: #00000000; transition: background .1s; }
-.board-tile:hover::after { background: #00000026; }
-.board-tile-name { position: relative; z-index: 1; font-size: 16px; font-weight: 700; line-height: 20px; overflow-wrap: anywhere; }
-.board-tile-meta { position: relative; z-index: 1; font-size: 12px; opacity: .9; }
-.board-tile-new { align-items: center; justify-content: center; background: var(--surface-2); color: var(--text-subtle); box-shadow: none; font-size: 14px; }
-.board-tile-new:hover { background: var(--surface-3); }
-.my-cards { display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
-.my-card { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; background: var(--card-bg); color: var(--card-text); box-shadow: var(--shadow-card); text-decoration: none !important; }
-.my-card:hover { outline: 2px solid var(--accent); }
+/* ---------- Accueil ---------- */
+.page-content:has(> .home) { max-width: 1520px; }
+.home { display: grid; grid-template: "heading heading" auto "boards side" 1fr / minmax(0, 1fr) 360px; gap: 36px 40px; }
+.home-heading { grid-area: heading; }
+.home-workspace { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-subtle); overflow-wrap: anywhere; }
+.home-workspace b { color: var(--text); font-weight: 600; }
+.home-heading h1 { margin: 14px 0 6px; font: 38px/1.15 Marcellus, Georgia, serif; letter-spacing: 0; overflow-wrap: anywhere; }
+.home-summary { color: var(--text-subtle); font-size: 15px; line-height: 22px; }
+.home-summary b { color: var(--text); font-weight: 600; }
+.home-late, .home-summary .home-late { color: var(--danger); }
+.home-title { margin: 0 0 14px; }
+
+/* Un tableau en miniature : ses listes, et une petite carte par carte. */
+.board-tiles, .board-tiles-live { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 16px; }
+.board-tiles-live { grid-column: 1 / -1; }
+.board-tiles-live:empty { display: none; }
+.board-tile { position: relative; display: grid; grid-template: "name star" auto "mini mini" 1fr "meta meta" auto "foot foot" auto / minmax(0, 1fr) auto; gap: 12px 8px; padding: 14px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); border-top: 6px solid var(--tile-color); box-shadow: var(--shadow-card); transition: border-color .12s; }
+.board-tile:hover { border-color: var(--tile-color); }
+.board-tile.is-archived .mini { opacity: .5; }
+.board-tile-name { font-size: 17px; line-height: 24px; overflow-wrap: anywhere; }
+.board-tile-name a { color: var(--text); text-decoration: none; }
+.board-tile-name a::after { content: ""; position: absolute; inset: -6px 0 0; border-radius: 14px; }
+.board-tile-name a:focus-visible { outline: none; }
+.board-tile-name a:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
+.board-tile-star { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: -4px -8px -4px 0; border-radius: 8px; color: var(--text-faint); }
+.board-tile-star:hover { background: var(--hover); color: var(--text); }
+.board-tile-star .ic { width: 18px; height: 18px; }
+.mini { grid-area: mini; display: flex; align-items: stretch; gap: 6px; min-height: 104px; }
+.mini-list { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 8px; background: var(--surface-2); }
+.mini-name { margin-bottom: 2px; color: var(--text-subtle); font-size: 11px; line-height: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-list i { height: 9px; border-radius: 3px; background: color-mix(in srgb, var(--text) 24%, var(--surface-2)); }
+.mini-list .is-done { background: var(--tile-color); }
+.mini-list .is-late, .tile-late::before { background: var(--danger-soft); box-shadow: inset 0 0 0 2px var(--danger); }
+.mini-list .is-slot { background: none; border: 1px dashed var(--input-border); }
+.mini-list small { color: var(--text-subtle); font-size: 11px; line-height: 12px; }
+.board-tile-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--text-subtle); font-size: 13px; }
+.tile-done::before, .tile-late::before { content: ""; display: inline-block; width: 12px; height: 8px; margin-right: 6px; border-radius: 3px; }
+.tile-done::before { background: var(--tile-color); }
+.tile-late { color: var(--danger); }
+.board-tile-foot { grid-area: foot; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.tile-members { display: flex; padding-left: 4px; }
+.tile-members .avatar { margin-left: -4px; box-shadow: 0 0 0 2px var(--surface); }
+.board-tile-new { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 16px; border: 1px dashed var(--input-border); border-radius: 14px; color: var(--text); text-align: left; }
+.board-tile-new:hover { border-color: var(--accent); background: var(--hover); }
+.board-tile-new .ic { width: 20px; height: 20px; }
+.board-tile-new b { font-weight: 600; }
+.board-tile-new span { color: var(--text-subtle); font-size: 13px; }
+/* Aucun tableau : l’invitation à créer le premier prend la place. */
+.board-tiles-live:empty + .board-tile-new { flex-direction: column; justify-content: center; min-height: 220px; text-align: center; }
+/* Un seul tableau : il prend toute la place, en plus grand. */
+.board-tiles-live:has(> .board-tile:only-child) { grid-template-columns: minmax(0, 1fr); }
+.board-tile:only-child { padding: 20px 22px; gap: 16px 8px; }
+.board-tile:only-child .board-tile-name { font-size: 22px; line-height: 28px; }
+.board-tile:only-child .mini { gap: 12px; min-height: 220px; }
+.board-tile:only-child .mini-list { gap: 8px; padding: 12px; border-radius: 12px; }
+.board-tile:only-child .mini-name { font-size: 13px; line-height: 18px; }
+.board-tile:only-child .mini-list i { height: 22px; border-radius: 6px; }
+
+.home-side { grid-area: side; display: grid; align-content: start; gap: 20px; margin-top: 34px; }
+.home-boards { grid-area: boards; min-width: 0; }
+.home-panel { min-width: 0; padding: 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-card); scroll-margin-top: 64px; }
+.home-panel .home-title { margin-bottom: 10px; }
+.my-cards-group { margin: 14px 0 4px; font-size: 12px; line-height: 16px; color: var(--text-subtle); }
+.my-cards-group.home-late { color: var(--danger); }
+.my-cards-group:first-child { margin-top: 0; }
+.my-card { display: flex; align-items: center; gap: 10px; margin: 0 -8px; padding: 7px 8px; border-radius: 8px; color: var(--text); text-decoration: none !important; }
+.my-card::before { content: ""; align-self: stretch; flex: none; width: 4px; border-radius: 2px; background: var(--mark-color); }
+.my-card:hover, .home-event:hover { background: var(--hover); }
 .my-card-title { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.my-card-title b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.my-card-title b, .my-card-title small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.my-card-title b { font-weight: 500; }
+.my-card .badge { flex: none; padding: 0 6px; font-size: 12px; }
+.my-cards-more summary { padding: 8px 0; color: var(--accent); font-weight: 500; cursor: pointer; }
+.home-event { display: flex; gap: 10px; margin: 0 -8px; padding: 8px; border-radius: 8px; color: var(--text); text-decoration: none !important; }
+.home-event > span:last-child { flex: 1; min-width: 0; }
+.home-event b { font-weight: 600; }
+.home-event-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.home-event small { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1180px) {
+  .home { grid-template: "heading" auto "boards" auto "side" auto / minmax(0, 1fr); gap: 28px; }
+  .home-side { margin-top: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+}
+@media (max-width: 760px) {
+  .home-heading h1 { font-size: 32px; }
+  .board-tile:only-child .mini { gap: 6px; min-height: 150px; }
+  .board-tile:only-child .mini-list { padding: 8px; gap: 6px; }
+  .board-tile:only-child .mini-list i { height: 14px; }
+  .board-tile-star { width: 40px; height: 40px; margin: -8px -10px -8px 0; }
+  .my-card { min-height: 44px; }
+}
 .muted-block { color: var(--text-faint); }
 
 /* ---------- Tableau ---------- */
@@ -956,13 +1029,6 @@ body.is-board .main-content { background-color: color-mix(in srgb, var(--board-c
 .list-add-card { border: 1px dashed var(--border); justify-content: center; }
 .list-new .list-inner, .list-new { border-radius: 16px; }
 
-/* Accueil : tuiles de tableaux */
-.board-tile { border-radius: 14px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-top: 6px solid var(--tile-color); box-shadow: var(--shadow-card); }
-.board-tile::after { display: none; }
-.board-tile:hover { box-shadow: 0 6px 18px #1d23301f; transform: translateY(-1px); }
-.board-tile-meta { color: var(--text-faint); }
-.board-tile-new { border-top-width: 1px; border-style: dashed; }
-
 /* Fenêtres et popovers */
 .modal, .popover, .notif-panel, .user-menu-panel, .dropdown-panel { border-radius: 14px; }
 .modal-card { border-radius: 16px; }
@@ -1038,15 +1104,14 @@ body.is-board .main-content { background-color: color-mix(in srgb, var(--board-c
 
 /* Actions masquées quand le compte n'a pas le droit (le serveur les refuse aussi) */
 [data-deny~="create_workspaces"] #workspaceModal :is(.form-divider, form:has([value="create_workspace"], [value="delete_workspace"])),
-[data-deny~="create_cards"] :is([data-open-composer], [data-need="create_cards"]),
-[data-deny~="edit_cards"] :is([data-card-edit], [data-card-run], [data-open-labels], [data-cd-buttons], [data-cd-restore], [data-need="edit_cards"], [data-pop="cover"], .cd-actions [data-pop], .cd-add-chip, .check-add-button, .check-delete, form:has([value="restore_card"])),
+[data-deny~="create_cards"] :is([data-open-composer], [data-need~="create_cards"]),
+[data-deny~="edit_cards"] :is([data-card-edit], [data-card-run], [data-open-labels], [data-cd-buttons], [data-cd-restore], [data-need~="edit_cards"], [data-pop="cover"], .cd-actions [data-pop], .cd-add-chip, .check-add-button, .check-delete, form:has([value="restore_card"])),
 [data-deny~="delete_cards"] :is([data-delete-list], [data-need="delete_cards"], form:has([value="delete_task"], [value="delete_list"])),
 [data-deny~="attach_files"] :is(label:has(input[type="file"]), [data-need="attach_files"]),
-[data-deny~="manage_lists"] :is([data-delete-list], [data-archive-list], .list-new, form:has([value="restore_list"], [value="delete_list"])),
-[data-deny~="manage_automations"] [data-open-automation],
+[data-deny~="manage_lists"] :is([data-delete-list], [data-archive-list], [data-need~="manage_lists"], .list-new, form:has([value="restore_list"], [value="delete_list"])),
+[data-deny~="manage_automations"] :is([data-open-automation], [data-need="manage_automations"]),
 [data-deny~="comment"] [data-cd-comment-form],
-[data-deny~="edit_whiteboard"] :is(.wb-toolbar, .wb-props, [data-wb-undo], [data-wb-redo], .wb-hint),
-[data-deny~="manage_lists"][data-deny~="create_cards"] .list-menu { display: none !important; }
+[data-deny~="edit_whiteboard"] :is(.wb-toolbar, .wb-props, [data-wb-undo], [data-wb-redo], .wb-hint) { display: none !important; }
 [data-deny~="edit_cards"] :is([data-cd-labels] [data-pop], .cd-due-button, [data-cd-description]) { pointer-events: none; }
 
 /* Codes de connexion et A2F */
@@ -1134,11 +1199,37 @@ body.is-board .main-content { background-color: color-mix(in srgb, var(--board-c
 .topnav-icon .ic, .cd-top-button .ic, .board-star .ic, .wb-toolbar .ic, .adm-kpi-icon .ic, .profile-card-icon .ic, .adm-maint-btn .ic { width: 20px; height: 20px; }
 .card-done-icon .ic { width: 12px; height: 12px; }
 .wb-toolbar button, .wb-zoom button { display: inline-flex; align-items: center; justify-content: center; }
-.home-title .ic, .card-detail-section .ic { width: 20px; height: 20px; vertical-align: middle; }
+.card-detail-section .ic { width: 20px; height: 20px; vertical-align: middle; }
 .quick-icon { display: inline-flex; }
 .button .ic, .cd-chip-button .ic, .board-button .ic { width: 16px; height: 16px; }
 .wb-alert { display: none; }
 .wb-alert:has(+ [data-kind="error"]) { display: inline-flex; }
+
+/* ---------- Menu d'une liste, liste réduite, épinglée ou suivie ---------- */
+.list-menu > .dropdown-panel { z-index: 60; overflow-y: auto; overscroll-behavior: contain; }
+.list:has(> .list-inner .list-menu[open]) { z-index: 45; }
+.menu-group { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.menu-group h4 { margin: 0; padding: 4px 16px 6px; font-size: 12px; color: var(--text-subtle); }
+.menu-group .label-color-grid { grid-template-columns: repeat(6, 1fr); padding: 0 16px; }
+.dropdown-panel .label-color-grid button { width: auto; padding: 0; }
+.dropdown-panel .list-uncolor { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.dropdown-panel button:disabled { opacity: .45; cursor: default; background: none; }
+.dropdown-panel [data-list-sort].is-active { color: var(--accent); font-weight: 600; }
+.list-menu-button .ic { width: 18px; height: 18px; }
+.list-flags { display: inline-flex; gap: 2px; color: var(--text-subtle); }
+.list-flags .ic { width: 15px; height: 15px; }
+.list:not([data-watched="1"]) .flag-watched, .list:not([data-pinned="1"]) .flag-pinned { display: none; }
+[data-deny~="manage_lists"][data-deny~="edit_cards"] .menu-group:last-child { display: none; }
+@media (min-width: 761px) { .list-menu > .dropdown-panel { width: 284px; } }
+.list-strip { display: none; }
+.list[data-collapsed="1"] { flex-basis: 46px; width: 46px; }
+.list[data-collapsed="1"] .list-inner { display: none; }
+.list[data-collapsed="1"] .list-strip { display: flex; flex-direction: column; align-items: center; gap: 10px; min-height: 180px; max-height: 100%; padding: 12px 0; border: 1px solid var(--border); border-top: 4px solid var(--list-color, var(--border)); border-radius: 16px; background: var(--list-bg); color: var(--text); box-shadow: var(--shadow-card); }
+.list-strip:hover, .list:has(.card-placeholder) .list-strip { background: var(--surface-2); }
+.list-strip b { min-width: 22px; padding: 0 6px; border-radius: 10px; background: var(--hover); color: var(--text-subtle); font-size: 12px; font-weight: 500; text-align: center; }
+.list-strip span { min-height: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; writing-mode: vertical-rl; font-weight: 700; }
+.list.is-stuck:not(.drag-ghost) { position: sticky; left: var(--pin-left); right: var(--pin-right); z-index: 2; }
+.list.is-stuck .list-inner, .list.is-stuck .list-strip { box-shadow: 0 0 0 4px color-mix(in srgb, var(--board-color) 10%, var(--bg)), 0 6px 20px #1d233040; }
 
 /* ---------- Tablette et téléphone ---------- */
 .board-button { white-space: nowrap; }
@@ -1165,6 +1256,7 @@ body.is-board .main-content { background-color: color-mix(in srgb, var(--board-c
   /* Menus : un panneau en bas de l'écran, jamais coupé. */
   .dropdown-panel, .dropdown-panel.dropdown-right, .notif-panel { position: fixed; z-index: 95; top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; min-width: 0; max-height: 75dvh; overflow-y: auto; box-shadow: 0 0 0 100vmax #1d233066, var(--shadow-pop); }
   .dropdown-panel button { min-height: 44px; }
+  .menu-group .label-color { height: 44px; }
   .user-menu-panel { position: fixed; top: 56px; left: 8px; right: 8px; min-width: 0; max-height: calc(100dvh - 64px); }
   .modal-actions { flex-wrap: wrap; }
   .modal-backdrop:has(> .modal-card) { padding: 0; }

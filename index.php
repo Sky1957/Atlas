@@ -11,8 +11,9 @@ if (!defined('ATLAS_ROUTE')) {
 
 require_once __DIR__ . '/functions.php';
 $user = require_login();
-// Mise à jour en direct (app.js) : réponse vide tant que le tableau n'a pas changé, sinon la page complète.
-if (is_fetch_request()) {
+// Mise à jour en direct (app.js) : réponse vide tant que rien n'a changé, sinon la page complète.
+$liveHome = is_fetch_request() && isset($_GET['home']);
+if (is_fetch_request() && !$liveHome) {
     $liveId = (int)($_GET['project'] ?? 0);
     if (!project_access($liveId, (int)$user['id'])) { http_response_code(403); header('X-Atlas-Board: closed'); exit; }
     if (board_revision($liveId) === ($_GET['rev'] ?? '')) { http_response_code(204); exit; }
@@ -26,48 +27,92 @@ $showBoard = $requestedProject > 0 || $requestedView === 'board' || $requestedVi
 $project = $showBoard ? selected_project($projects, (int)$requestedProject) : null;
 
 /* ------------------------------------------------------------------ */
-/* Accueil : grille des tableaux                                       */
+/* Accueil : les tableaux, puis ce qui concerne la personne            */
 /* ------------------------------------------------------------------ */
 if (!$project) {
-    $myCards = [];
-    if ($workspace) {
-        $stmt = db()->prepare('SELECT t.id, t.title, t.due_date, t.due_done, p.id AS project_id, p.name AS project_name, p.color AS project_color, l.name AS list_name FROM tasks t JOIN card_members cm ON cm.task_id = t.id JOIN projects p ON p.id = t.project_id LEFT JOIN lists l ON l.id = t.list_id WHERE cm.user_id = ? AND p.workspace_id = ? AND t.archived = 0 AND (l.archived = 0 OR l.archived IS NULL) ORDER BY CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.id DESC LIMIT 8');
-        $stmt->execute([(int)$user['id'], (int)$workspace['id']]);
-        $myCards = $stmt->fetchAll();
-    }
-    layout_start('Tableaux', $user, 'dashboard');
+    $starred = starred_project_ids((int)$user['id']);
+    $homeRevision = home_revision($user, $workspace, $projects, $starred);
+    if ($liveHome && $homeRevision === ($_GET['rev'] ?? '')) { http_response_code(204); exit; }
+    $boards = home_boards($projects);
+    // Favoris d'abord, archivés à la fin ; sinon l'ordre de la barre latérale.
+    $rank = static fn(array $item): int => $item['status'] === 'archived' ? 2 : (in_array((int)$item['id'], $starred, true) ? 0 : 1);
+    $tiles = $projects;
+    usort($tiles, static fn(array $a, array $b): int => $rank($a) <=> $rank($b));
+    $activeIds = array_map(static fn(array $item): int => (int)$item['id'], array_filter($projects, static fn(array $item): bool => $item['status'] !== 'archived'));
+    $myCards = home_cards((int)$user['id'], $activeIds);
+    $groups = array_count_values(array_map(static fn(array $card): string => home_card_group($card['due_date']), $myCards));
+    $activity = home_activity($activeIds);
+    $dbNow = (string)db()->query('SELECT CURRENT_TIMESTAMP')->fetchColumn();
+    $projectNames = array_column($projects, null, 'id');
+    $urgent = array_filter([
+        isset($groups['En retard']) ? '<b class="home-late">' . count_label($groups['En retard'], 'carte en retard', 'cartes en retard') . '</b>' : '',
+        isset($groups['Aujourd’hui']) ? '<b>' . $groups['Aujourd’hui'] . ' à rendre aujourd’hui</b>' : '',
+        isset($groups['Dans les 7 jours']) ? '<b>' . $groups['Dans les 7 jours'] . ' à rendre dans les 7 jours</b>' : '',
+    ]);
+    $lastUrgent = array_pop($urgent);
+    if ($lastUrgent) $summary = 'Pour vous : ' . ($urgent ? implode(', ', $urgent) . ' et ' : '') . $lastUrgent . '.';
+    else $summary = $myCards ? 'Aucune de vos cartes n’est à rendre dans les 7 jours.' : 'Aucune carte ne vous attend pour le moment.';
+    layout_start('Accueil', $user, 'dashboard');
     ?>
 <?php if ($showBoard && $requestedProject > 0): ?><div class="flash error" role="alert"><span>Ce tableau est introuvable ou vous n’y avez pas accès.</span><button type="button" class="flash-close" aria-label="Fermer"><?= icon('close') ?></button></div><?php endif; ?>
-<section class="home">
-    <div class="home-heading"><span class="ws-mark ws-mark-xl"<?= color_style('mark', $workspace['color'] ?? null) ?>><?= e(initials($workspace['name'] ?? 'Atlas')) ?></span><div><h1><?= e($workspace['name'] ?? 'Aucun espace') ?></h1><p><?= e($workspace['description'] ?? '') ?: 'Vos tableaux, listes et cartes au même endroit.' ?></p></div></div>
-    <?php $starred = starred_project_ids((int)$user['id']); $starredBoards = array_values(array_filter($projects, static fn(array $item): bool => in_array((int)$item['id'], $starred, true))); ?>
-    <?php if ($starredBoards): ?>
-    <h2 class="home-title"><span aria-hidden="true"><?= icon('star') ?></span> Tableaux favoris</h2>
-    <div class="board-tiles"><?php foreach ($starredBoards as $item): ?><a class="board-tile" data-search-item href="<?= e(route_url('', ['project' => (int)$item['id']])) ?>"<?= color_style('tile', $item['color'] ?? null) ?>><span class="board-tile-name"><?= e($item['name']) ?></span><span class="board-tile-meta"><?= icon('star-full') ?> Favori</span></a><?php endforeach; ?></div>
-    <?php endif; ?>
-    <h2 class="home-title"><span aria-hidden="true"><?= icon('board') ?></span> Vos tableaux</h2>
-    <div class="board-tiles" data-search-scope>
-        <?php foreach ($projects as $item): ?>
-            <a class="board-tile" data-search-item href="<?= e(route_url('', ['project' => (int)$item['id']])) ?>"<?= color_style('tile', $item['color'] ?? null) ?>>
-                <span class="board-tile-name"><?= e($item['name']) ?></span>
-                <span class="board-tile-meta"><?= (int)$item['task_count'] ?> carte<?= (int)$item['task_count'] > 1 ? 's' : '' ?><?= $item['status'] === 'archived' ? ' · Archivé' : '' ?></span>
-            </a>
-        <?php endforeach; ?>
-        <?php if ($canCreateProject): ?><button class="board-tile board-tile-new" type="button" data-open-project><span>Créer un tableau</span></button><?php endif; ?>
+<section class="home" data-home data-rev="<?= e($homeRevision) ?>" data-workspace="<?= (int)($workspace['id'] ?? 0) ?>">
+    <header class="home-heading" data-live="home-heading">
+        <p class="home-workspace"><span class="ws-mark"<?= color_style('mark', $workspace['color'] ?? null) ?>><?= e(initials($workspace['name'] ?? 'Atlas')) ?></span><b><?= e($workspace['name'] ?? 'Aucun espace') ?></b><?php if (($workspace['description'] ?? '') !== ''): ?><span><?= e($workspace['description']) ?></span><?php endif; ?></p>
+        <h1>Bonjour <?= e(explode(' ', trim($user['name']))[0]) ?></h1>
+        <p class="home-summary"><?= $summary ?></p>
+    </header>
+    <div class="home-boards">
+        <h2 class="home-title">Vos tableaux</h2>
+        <div class="board-tiles">
+            <div class="board-tiles-live" data-live="home-boards"><?php foreach ($tiles as $item):
+                $id = (int)$item['id'];
+                $board = $boards[$id];
+                $isStarred = in_array($id, $starred, true);
+                $shownLists = array_slice($board['lists'], 0, 5); // renumérotées à partir de 0
+            ?><article class="board-tile<?= $item['status'] === 'archived' ? ' is-archived' : '' ?>" data-search-item="<?= e($item['name']) ?>"<?= color_style('tile', $item['color'] ?? null) ?>>
+                <h3 class="board-tile-name"><a href="<?= e(route_url('', ['project' => $id])) ?>"><?= e($item['name']) ?></a></h3>
+                <button type="button" class="board-tile-star<?= $isStarred ? ' is-starred' : '' ?>" data-star="<?= $id ?>" aria-pressed="<?= $isStarred ? 'true' : 'false' ?>" aria-label="Favori : <?= e($item['name']) ?>" title="<?= $isStarred ? 'Retirer des favoris' : 'Ajouter aux favoris' ?>"><?= icon($isStarred ? 'star-full' : 'star') ?></button>
+                <div class="mini" aria-hidden="true"><?php foreach ($shownLists as $position => $list):
+                    // Une petite carte par carte, cinq au plus : en retard, à faire, puis faites.
+                    $open = $list['total'] - $list['late'] - $list['done'];
+                    $blocks = array_slice([...array_fill(0, min(5, $list['late']), ' class="is-late"'), ...array_fill(0, min(5, $open), ''), ...array_fill(0, min(5, $list['done']), ' class="is-done"')], 0, 5);
+                ?><div class="mini-list"><span class="mini-name"><?= e($list['name']) ?></span><?php foreach ($blocks as $class): ?><i<?= $class ?>></i><?php endforeach; ?><?php if (!$board['total'] && $position === 0): ?><i class="is-slot"></i><?php endif; ?><?php if ($list['total'] > 5): ?><small>+<?= $list['total'] - 5 ?></small><?php endif; ?></div><?php endforeach; ?></div>
+                <p class="board-tile-meta"><?php if ($item['status'] === 'archived'): ?><span>Archivé</span><?php endif; ?><?php if (!$board['total']): ?><span>Aucune carte pour l’instant</span><?php else: ?><span class="tile-done"><?= $board['done'] ?> sur <?= count_label($board['total'], 'carte terminée', 'cartes terminées') ?></span><?php if ($board['late'] && $item['status'] !== 'archived'): ?><span class="tile-late"><?= $board['late'] ?> en retard</span><?php endif; ?><?php endif; ?></p>
+                <div class="board-tile-foot"><span class="tile-members"><?php foreach (array_slice($board['members'], 0, 5) as $member): ?><span class="avatar avatar-xs" title="<?= e($member['name']) ?>"><?= avatar_face($member['name'], $member['avatar']) ?></span><?php endforeach; ?><?php if (count($board['members']) > 5): ?><span class="avatar avatar-xs avatar-more">+<?= count($board['members']) - 5 ?></span><?php endif; ?></span><?php if ($board['next']): ?><span class="badge badge-due <?= e(due_state($board['next'])) ?>" title="Prochaine échéance"><?= icon('date') ?> <?= e(format_date($board['next'])) ?></span><?php endif; ?></div>
+            </article><?php endforeach; ?></div>
+            <?php if ($canCreateProject): ?><button class="board-tile-new" type="button" data-open-project><?= icon('plus') ?><b>Créer un tableau</b><span>Des listes, et dans chaque liste des cartes à déplacer.</span></button><?php endif; ?>
+        </div>
+        <?php if (!$projects && !$canCreateProject): ?><p class="muted-block">Aucun tableau pour l’instant. Demandez à un administrateur ou à un manager de vous ajouter à un tableau.</p><?php endif; ?>
     </div>
-    <?php if (!$projects && !$canCreateProject): ?><p class="muted-block">Aucun tableau pour l’instant. Demandez à un administrateur ou à un manager de vous ajouter à un tableau.</p><?php endif; ?>
-    <?php if ($myCards): ?>
-    <h2 class="home-title" id="mes-cartes"><span aria-hidden="true"><?= icon('date') ?></span> Mes cartes</h2>
-    <div class="my-cards">
-        <?php foreach ($myCards as $card): ?>
-            <a class="my-card" href="<?= e(route_url('', ['project' => (int)$card['project_id']], 'card-' . (int)$card['id'])) ?>">
-                <span class="board-nav-swatch"<?= color_style('mark', $card['project_color'] ?? null) ?>></span>
-                <span class="my-card-title"><b><?= e($card['title']) ?></b><small><?= e($card['project_name']) ?> · <?= e($card['list_name'] ?? '') ?></small></span>
-                <?php if ($card['due_date']): ?><span class="badge badge-due <?= e(card_due_state($card)) ?>"><?= icon('date') ?> <?= e(format_date($card['due_date'])) ?></span><?php endif; ?>
-            </a>
-        <?php endforeach; ?>
-    </div>
-    <?php endif; ?>
+    <aside class="home-side">
+        <section class="home-panel" id="mes-cartes">
+            <h2 class="home-title">Vos cartes</h2>
+            <div data-live="home-cards">
+            <?php if (!$myCards): ?><p class="muted-block">Quand on vous ajoute à une carte, elle s’affiche ici avec son échéance.</p><?php endif; ?>
+            <?php $group = ''; foreach ($myCards as $index => $card): ?>
+                <?php if ($index === 8): ?><details class="my-cards-more"><summary>Afficher <?= count($myCards) > 9 ? 'les ' . (count($myCards) - 8) . ' autres' : 'la dernière' ?></summary><?php endif; ?>
+                <?php if ($group !== $next = home_card_group($card['due_date'])): $group = $next; ?><h3 class="my-cards-group<?= $group === 'En retard' ? ' home-late' : '' ?>"><?= e($group) ?></h3><?php endif; ?>
+                <a class="my-card" data-search-item="<?= e($card['title'] . ' ' . $card['project_name']) ?>" href="<?= e(route_url('', ['project' => (int)$card['project_id']], 'card-' . (int)$card['id'])) ?>"<?= color_style('mark', $card['project_color'] ?? null) ?>>
+                    <span class="my-card-title"><b><?= e($card['title']) ?></b><small><?= e($card['project_name']) ?> · <?= e($card['list_name']) ?></small></span>
+                    <?php if ($card['due_date']): ?><span class="badge badge-due <?= e(card_due_state($card)) ?>"><?= e(format_date($card['due_date'])) ?></span><?php endif; ?>
+                </a>
+            <?php endforeach; ?>
+            <?php if (count($myCards) > 8): ?></details><?php endif; ?>
+            </div>
+        </section>
+        <section class="home-panel">
+            <h2 class="home-title">Activité récente</h2>
+            <div data-live="home-activity">
+            <?php if (!$activity): ?><p class="muted-block">Les changements et les commentaires de vos tableaux s’affichent ici.</p><?php endif; ?>
+            <?php foreach ($activity as $line): ?>
+                <a class="home-event" href="<?= e(route_url('', ['project' => (int)$line['project_id']], 'card-' . (int)$line['task_id'])) ?>">
+                    <span class="avatar avatar-xs"><?= avatar_face($line['name'] ?? 'Ancien membre', $line['avatar']) ?></span>
+                    <span><span class="home-event-text"><b><?= e($line['name'] ?? 'Ancien membre') ?></b> <?= $line['comment'] ? 'a commenté «&nbsp;' . e(trim(preg_replace('/\s+/u', ' ', $line['text']))) . '&nbsp;»' : e(strtr($line['text'], ['« ' => "«\u{a0}", ' »' => "\u{a0}»"])) ?><?= $line['count'] > 1 ? ' (' . $line['count'] . ' changements)' : '' ?></span><small><?= e(format_ago($line['created_at'], $dbNow)) ?> · <?= e($line['title']) ?> · <?= e($projectNames[(int)$line['project_id']]['name']) ?></small></span>
+                </a>
+            <?php endforeach; ?>
+            </div>
+        </section>
+    </aside>
 </section>
 <?php
     layout_end();
@@ -78,6 +123,7 @@ if (!$project) {
 /* Vue tableau : listes en colonnes et cartes déplaçables              */
 /* ------------------------------------------------------------------ */
 $projectId = (int)$project['id'];
+run_list_sorts($projectId);
 // Lu avant le contenu : un changement fait entre-temps sera vu à la vérification suivante.
 $revision = board_revision($projectId);
 $lists = project_lists($projectId);
@@ -92,6 +138,7 @@ foreach ($tasks as $task) {
     if (isset($cardsByList[$listId])) $cardsByList[$listId][] = $task;
 }
 $labels = board_labels($projectId);
+$listPrefs = list_prefs($projectId, (int)$user['id']);
 $membersById = [];
 foreach ($members as $member) $membersById[(int)$member['id']] = $member;
 $isStarred = in_array($projectId, starred_project_ids((int)$user['id']), true);
@@ -104,6 +151,7 @@ $boardData = [
     'label_colors' => LABEL_COLORS,
     'members' => array_map(static fn(array $member): array => ['id' => (int)$member['id'], 'name' => $member['name'], 'initials' => initials($member['name']), 'photo' => avatar_url($member['avatar'])], $members),
     'lists' => array_map(static fn(array $list): array => ['id' => (int)$list['id'], 'name' => $list['name'], 'color' => $list['color'] ?? ''], $lists),
+    'list_sorts' => LIST_SORTS,
     'automations' => board_automations($projectId),
     'automation_triggers' => AUTOMATION_TRIGGERS,
     'automation_targets' => AUTOMATION_TARGETS,
@@ -178,18 +226,34 @@ layout_start($project['name'], $user, 'board', ['board_id' => $projectId, 'board
     </section>
 
     <div class="board-canvas" data-board-canvas>
-        <?php foreach ($lists as $list): $listId = (int)$list['id']; $cards = $cardsByList[$listId]; ?>
-        <section class="list<?= $list['color'] ? ' has-color' : '' ?>" data-list data-list-id="<?= $listId ?>"<?= $list['color'] ? ' style="--list-color:' . e($list['color']) . '"' : '' ?>>
+        <?php foreach ($lists as $list): $listId = (int)$list['id']; $cards = $cardsByList[$listId]; $pref = $listPrefs[$listId] ?? ['collapsed' => 0, 'pinned' => 0, 'watched' => 0]; ?>
+        <section class="list<?= $list['color'] ? ' has-color' : '' ?>" data-list data-list-id="<?= $listId ?>" data-collapsed="<?= (int)$pref['collapsed'] ?>" data-pinned="<?= (int)$pref['pinned'] ?>" data-watched="<?= (int)$pref['watched'] ?>" data-sort="<?= e($list['sort_every'] ? $list['sort_every'] . ':' . $list['sort_by'] : '') ?>"<?= $list['color'] ? ' style="--list-color:' . e($list['color']) . '"' : '' ?>>
             <div class="list-inner">
                 <header class="list-header" data-list-handle>
                     <input class="list-title" value="<?= e($list['name']) ?>" maxlength="120" data-list-rename aria-label="Nom de la liste" spellcheck="false">
+                    <span class="list-flags"><span class="flag-watched" title="Vous suivez cette liste"><?= icon('bell') ?></span><span class="flag-pinned" title="Liste épinglée"><?= icon('pin') ?></span></span>
                     <span class="list-count" data-list-count><?= count($cards) ?></span>
+                    <button type="button" class="list-menu-button" data-list-pref="collapsed" title="Réduire la liste" aria-label="Réduire la liste"><?= icon('fold') ?></button>
                     <details class="dropdown list-menu"><summary class="list-menu-button" aria-label="Actions de la liste"><?= icon('more') ?></summary><div class="dropdown-panel">
                         <h3>Actions de la liste</h3>
                         <button type="button" data-open-composer>Ajouter une carte</button>
-                        <button type="button" data-color-list>Changer la couleur</button>
-                        <button type="button" data-archive-list>Archiver cette liste</button>
-                        <button type="button" data-delete-list class="danger-text">Supprimer la liste</button>
+                        <button type="button" data-copy-list data-need="manage_lists create_cards">Copier la liste</button>
+                        <button type="button" data-move-list data-need="manage_lists">Déplacer la liste</button>
+                        <button type="button" data-move-all data-need="edit_cards">Déplacer toutes les cartes</button>
+                        <button type="button" data-list-pref="pinned"></button>
+                        <button type="button" data-list-pref="watched"></button>
+                        <div class="menu-group" data-need="manage_lists"><h4>Couleur de la liste</h4><div data-list-colors></div></div>
+                        <div class="menu-group" data-need="manage_automations"><h4>Automatisation</h4>
+                            <button type="button" data-list-rule="card_entered">Quand une carte arrive ici…</button>
+                            <button type="button" data-list-sort="day"></button>
+                            <button type="button" data-list-sort="monday"></button>
+                            <button type="button" data-list-rule>Créer une règle</button>
+                        </div>
+                        <div class="menu-group">
+                            <button type="button" data-archive-list>Archiver cette liste</button>
+                            <button type="button" data-archive-all data-need="edit_cards">Archiver toutes ses cartes</button>
+                            <button type="button" data-delete-list class="danger-text">Supprimer la liste</button>
+                        </div>
                     </div></details>
                 </header>
                 <div class="list-cards" data-list-cards>
@@ -201,6 +265,7 @@ layout_start($project['name'], $user, 'board', ['board_id' => $projectId, 'board
                 </form>
                 <button class="list-add-card" type="button" data-open-composer><span><?= icon('plus') ?></span> Ajouter une carte</button>
             </div>
+            <button type="button" class="list-strip" data-list-pref="collapsed" title="Déplier la liste"><?= icon('unfold') ?><b data-list-count><?= count($cards) ?></b><span data-strip-name><?= e($list['name']) ?></span></button>
         </section>
         <?php endforeach; ?>
         <div class="list list-new">
