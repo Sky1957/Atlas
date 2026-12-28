@@ -403,7 +403,7 @@ function atlas_credit(): string
 function render_not_found(): never
 {
     http_response_code(404);
-    ?><!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page introuvable · Atlas</title><?= style_links() ?></head><body class="auth-body"><main class="auth-card not-found"><div class="auth-brand"><?= atlas_logo() ?></div><div class="not-found-list" aria-hidden="true"><div class="not-found-slot"><span class="not-found-card">404</span></div></div><div class="auth-heading"><h1>Cette page est introuvable</h1><p>L’adresse est peut-être incorrecte, ou la page a été déplacée.</p></div><a class="button primary full" href="<?= e(route_url()) ?>">Retour à l’accueil</a><footer class="auth-footer"><?= atlas_credit() ?></footer></main></body></html><?php
+    ?><!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page introuvable · Atlas</title><?= style_links() ?></head><body class="auth-split"><?= auth_panel(lost: true) ?><main class="auth-main"><div class="auth-content"><div class="auth-heading"><h1>Cette page est introuvable</h1><p>L’adresse est peut-être incorrecte, ou la page a été déplacée.</p></div><a class="button primary full" href="<?= e(route_url()) ?>">Retour à l’accueil</a></div><footer class="auth-footer"><?= atlas_credit() ?></footer></main></body></html><?php
     exit;
 }
 
@@ -620,13 +620,15 @@ function atlas_logo(): string
     return '<img class="brand-logo" src="' . e(asset_url('assets/logo.svg')) . '" width="316" height="84" alt="Atlas">';
 }
 
-// Le panneau de la connexion et de l'installation : le A du logo en grand, dont la colonne est une liste de cartes.
-// La dernière carte se pose ($placed) quand on passe à l'étape du code.
-function auth_panel(bool $placed = false): string
+// Le panneau de la connexion, de l'installation et de la page 404 : le A du logo en grand, dont la colonne est une liste de cartes.
+// La dernière carte se pose ($placed) quand on passe à l'étape du code. Sur la page 404 ($lost), elle porte « 404 » et sa place reste vide.
+function auth_panel(bool $placed = false, bool $lost = false): string
 {
     $card = static fn(int $y, string $class = ''): string => '<g class="auth-block' . $class . '"><rect x="352" y="' . $y . '" width="150" height="104" rx="10"/><path d="M372 ' . ($y + 28) . 'h74M372 ' . ($y + 50) . 'h104"/></g>';
     return '<div class="auth-panel">' . atlas_logo() . '<p>Vos projets, vos équipes et vos échéances, au même endroit.</p><svg class="auth-art" viewBox="0 0 560 560" aria-hidden="true"><path class="auth-bar" d="M-20 560H136L334 120H178Z"/>'
-        . $card(456) . $card(342) . $card(228, $placed ? ' is-placed' : ' is-held') . '</svg></div>';
+        . $card(456) . $card(342) . ($lost
+            ? '<rect class="auth-slot" x="355" y="231" width="144" height="98" rx="8"/><g class="auth-block is-lost"><rect x="352" y="228" width="150" height="104" rx="10"/><text x="427" y="301" text-anchor="middle">404</text></g>'
+            : $card(228, $placed ? ' is-placed' : ' is-held')) . '</svg></div>';
 }
 
 // Une icône de assets/icons.svg. Elle prend la couleur et la taille du texte.
