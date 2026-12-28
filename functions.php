@@ -127,6 +127,23 @@ function logout_user(): void
     session_destroy();
 }
 
+// Envoie la réponse au navigateur, puis laisse le script finir un travail lent. Appeler ob_start() avant la réponse.
+function send_response_first(): void
+{
+    session_write_close();
+    ignore_user_abort(true);
+    if (function_exists('fastcgi_finish_request')) {
+        fastcgi_finish_request();
+        return;
+    }
+    if (!headers_sent() && ob_get_level() > 0 && !ini_get('zlib.output_compression')) {
+        header('Content-Length: ' . ob_get_length());
+        header('Connection: close');
+    }
+    while (ob_get_level() > 0) ob_end_flush();
+    flush();
+}
+
 function require_login(): array
 {
     require_installed();
@@ -248,8 +265,13 @@ function record_login_attempt(string $email, string $ip, bool $successful): void
 /* ---------- Espaces, tableaux, cartes et mise en page ---------- */
 function ensure_workspace_data(): void
 {
+    static $done = false;
+    if ($done) return;
+    $done = true;
     try {
         $pdo = db();
+        // Cas normal : un espace existe et aucun tableau n'est orphelin, il n'y a rien à réparer.
+        if ($pdo->query('SELECT 1 FROM workspaces WHERE NOT EXISTS (SELECT 1 FROM projects WHERE workspace_id IS NULL) LIMIT 1')->fetchColumn()) return;
         $tables = db_table_names($pdo);
         if (!in_array('workspaces', $tables, true)) return;
         $workspaceCount = (int)$pdo->query('SELECT COUNT(*) FROM workspaces')->fetchColumn();
@@ -278,17 +300,18 @@ function ensure_workspace_data(): void
 
 function workspace_list(array $user): array
 {
+    static $cache = [];
+    $key = $user['id'] . ':' . $user['role'];
+    if (isset($cache[$key])) return $cache[$key];
     ensure_workspace_data();
     try {
         $pdo = db();
-        $tables = db_table_names($pdo);
-        if (!in_array('workspaces', $tables, true)) return [];
         if ($user['role'] === 'admin') {
-            return $pdo->query('SELECT w.*, u.name AS owner_name FROM workspaces w JOIN users u ON u.id = w.owner_id ORDER BY w.created_at, w.id')->fetchAll();
+            return $cache[$key] = $pdo->query('SELECT w.*, u.name AS owner_name FROM workspaces w JOIN users u ON u.id = w.owner_id ORDER BY w.created_at, w.id')->fetchAll();
         }
         $stmt = $pdo->prepare('SELECT w.*, u.name AS owner_name FROM workspaces w JOIN users u ON u.id = w.owner_id JOIN workspace_members wm ON wm.workspace_id = w.id WHERE wm.user_id = ? ORDER BY w.created_at, w.id');
         $stmt->execute([(int)$user['id']]);
-        return $stmt->fetchAll();
+        return $cache[$key] = $stmt->fetchAll();
     } catch (Throwable $e) {
         return [];
     }
@@ -437,28 +460,30 @@ function project_lists(int $projectId, bool $archived = false): array
     return $lists;
 }
 
-// Cartes non archivées d'un tableau, avec leurs étiquettes, membres et compteurs.
-function project_tasks(int $projectId, bool $archived = false): array
+// Cartes d'un tableau (non archivées par défaut), avec leurs étiquettes, membres et compteurs. $taskId : une seule carte, archivée ou non.
+function project_tasks(int $projectId, bool $archived = false, int $taskId = 0): array
 {
     $pdo = db();
+    $filter = $taskId > 0 ? ' AND t.id = ?' : '';
+    $values = $taskId > 0 ? [$projectId, $taskId] : [$projectId];
     $stmt = $pdo->prepare('SELECT t.*,
         (SELECT COUNT(*) FROM comments c WHERE c.task_id = t.id) AS comment_count,
         (SELECT COUNT(*) FROM attachments a WHERE a.task_id = t.id) AS attachment_count,
         (SELECT COUNT(*) FROM checklist_items i JOIN checklists k ON k.id = i.checklist_id WHERE k.task_id = t.id) AS check_total,
         (SELECT COUNT(*) FROM checklist_items i JOIN checklists k ON k.id = i.checklist_id WHERE k.task_id = t.id AND i.done = 1) AS check_done
-        FROM tasks t WHERE t.project_id = ? AND t.archived = ? ORDER BY t.position ASC, t.id ASC');
-    $stmt->execute([$projectId, $archived ? 1 : 0]);
+        FROM tasks t WHERE t.project_id = ?' . ($taskId > 0 ? $filter : ' AND t.archived = ' . ($archived ? 1 : 0)) . ' ORDER BY t.position ASC, t.id ASC');
+    $stmt->execute($values);
     $tasks = [];
     foreach ($stmt->fetchAll() as $task) { $task['label_ids'] = []; $task['member_ids'] = []; $task['button_ids'] = []; $task['hidden_button_ids'] = []; $tasks[(int)$task['id']] = $task; }
     if (!$tasks) return [];
-    $labels = $pdo->prepare('SELECT cl.task_id, cl.label_id FROM card_labels cl JOIN tasks t ON t.id = cl.task_id JOIN labels l ON l.id = cl.label_id WHERE t.project_id = ? ORDER BY l.position, l.id');
-    $labels->execute([$projectId]);
+    $labels = $pdo->prepare('SELECT cl.task_id, cl.label_id FROM card_labels cl JOIN tasks t ON t.id = cl.task_id JOIN labels l ON l.id = cl.label_id WHERE t.project_id = ?' . $filter . ' ORDER BY l.position, l.id');
+    $labels->execute($values);
     foreach ($labels->fetchAll() as $row) if (isset($tasks[(int)$row['task_id']])) $tasks[(int)$row['task_id']]['label_ids'][] = (int)$row['label_id'];
-    $members = $pdo->prepare('SELECT cm.task_id, cm.user_id FROM card_members cm JOIN tasks t ON t.id = cm.task_id JOIN users u ON u.id = cm.user_id WHERE t.project_id = ? ORDER BY u.name');
-    $members->execute([$projectId]);
+    $members = $pdo->prepare('SELECT cm.task_id, cm.user_id FROM card_members cm JOIN tasks t ON t.id = cm.task_id JOIN users u ON u.id = cm.user_id WHERE t.project_id = ?' . $filter . ' ORDER BY u.name');
+    $members->execute($values);
     foreach ($members->fetchAll() as $row) if (isset($tasks[(int)$row['task_id']])) $tasks[(int)$row['task_id']]['member_ids'][] = (int)$row['user_id'];
-    $buttons = $pdo->prepare('SELECT cb.task_id, cb.automation_id, cb.removed FROM card_buttons cb JOIN tasks t ON t.id = cb.task_id WHERE t.project_id = ?');
-    $buttons->execute([$projectId]);
+    $buttons = $pdo->prepare('SELECT cb.task_id, cb.automation_id, cb.removed FROM card_buttons cb JOIN tasks t ON t.id = cb.task_id WHERE t.project_id = ?' . $filter);
+    $buttons->execute($values);
     foreach ($buttons->fetchAll() as $row) if (isset($tasks[(int)$row['task_id']])) $tasks[(int)$row['task_id']][(int)$row['removed'] === 1 ? 'hidden_button_ids' : 'button_ids'][] = (int)$row['automation_id'];
     return array_values($tasks);
 }
@@ -469,8 +494,7 @@ function task_row(int $taskId): ?array
     $stmt->execute([$taskId]);
     $projectId = $stmt->fetchColumn();
     if ($projectId === false) return null;
-    foreach (array_merge(project_tasks((int)$projectId), project_tasks((int)$projectId, true)) as $task) if ((int)$task['id'] === $taskId) return $task;
-    return null;
+    return project_tasks((int)$projectId, false, $taskId)[0] ?? null;
 }
 
 function board_labels(int $projectId): array

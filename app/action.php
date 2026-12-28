@@ -4,6 +4,7 @@ if (!defined('ATLAS_ROUTE')) { http_response_code(404); exit; } // Page ouverte 
 require_once __DIR__ . '/../functions.php';
 require_once __DIR__ . '/../update.php';
 require_once __DIR__ . '/discord.php';
+require_once __DIR__ . '/twofa.php';
 $user = require_login();
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
@@ -91,6 +92,8 @@ try {
             $stmt = $pdo->prepare('SELECT id FROM users WHERE email = ? AND id != ? LIMIT 1');
             $stmt->execute([$email, $user['id']]);
             if ($stmt->fetchColumn()) throw new RuntimeException('Cette adresse email est déjà utilisée.');
+            // Sinon, une session laissée ouverte suffirait à détourner les codes de connexion.
+            if ($email !== strtolower($user['email']) && (int)login_account('id', (int)$user['id'])['twofa_email'] === 1) throw new RuntimeException('Retirez d’abord les codes par e-mail, puis changez d’adresse.');
             $pdo->prepare('UPDATE users SET name = ?, email = ? WHERE id = ?')->execute([$name, $email, $user['id']]);
             audit('update_profile', 'user', (int)$user['id']);
             flash('success', 'Profil mis à jour.');
@@ -108,6 +111,20 @@ try {
             audit('change_password', 'user', (int)$user['id']);
             flash('success', 'Mot de passe modifié.');
             redirect(route_url('profile'));
+        case 'unlock_security':
+        case 'save_login_mode':
+        case 'start_totp':
+        case 'confirm_totp':
+        case 'cancel_setup':
+        case 'remove_totp':
+        case 'start_email_codes':
+        case 'confirm_email_codes':
+        case 'remove_email_codes':
+        case 'new_recovery_codes':
+            $message = twofa_action($action, $user);
+            if (!in_array($action, ['unlock_security', 'start_totp', 'cancel_setup', 'start_email_codes'], true)) audit('change_login_mode', 'user', (int)$user['id']);
+            if ($message !== '') flash('success', $message);
+            redirect(action_return_url($action));
         case 'create_task':
             $listId = post_int('list_id');
             $projectId = $listId > 0 ? (int)(list_project_id($listId) ?? 0) : post_int('project_id');
@@ -910,6 +927,13 @@ try {
             audit('reset_password', 'user', $targetId);
             flash('success', 'Mot de passe réinitialisé.');
             redirect(route_url('admin', ['section' => 'users', 'user' => $targetId]));
+        case 'reset_twofa':
+            require_role('admin');
+            $targetId = post_int('user_id');
+            $pdo->prepare("UPDATE users SET login_mode = 'password', twofa_email = 0, totp_secret = NULL, recovery_codes = NULL WHERE id = ?")->execute([$targetId]);
+            audit('reset_twofa', 'user', $targetId);
+            flash('success', 'A2F désactivée. Ce compte se connecte avec son mot de passe seul.');
+            redirect(action_return_url($action));
         case 'toggle_project_status':
             require_role('admin');
             $projectId = post_int('project_id');
@@ -963,6 +987,21 @@ try {
             audit('disconnect_discord', 'system');
             flash('success', 'Discord est déconnecté.');
             redirect(route_url('admin', ['section' => 'discord']));
+        case 'save_mail':
+            require_role('admin');
+            foreach (['host', 'port', 'encryption', 'smtp_user', 'from', 'from_name'] as $key) $typed[$key] = post_string($key, 253);
+            remember_old($typed);
+            mail_connect($user);
+            clear_old();
+            audit('save_mail', 'system');
+            flash('success', 'E-mail d’essai envoyé à ' . $user['email'] . '. Réglages enregistrés.');
+            redirect(action_return_url($action));
+        case 'disconnect_mail':
+            require_role('admin');
+            mail_disconnect();
+            audit('disconnect_mail', 'system');
+            flash('success', 'L’envoi d’e-mails est arrêté.');
+            redirect(action_return_url($action));
         case 'check_update':
             require_role('admin');
             $update = update_state(true);

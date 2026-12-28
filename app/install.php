@@ -6,10 +6,9 @@ require_once __DIR__ . '/../db.php';
 if (is_installed()) redirect(route_url('login'));
 
 // Sur un serveur en ligne, le premier visiteur pourrait installer Atlas à votre place :
-// il faut recopier un code que seul le propriétaire des fichiers peut lire. Inutile avec lancer.bat.
+// il faut recopier un code que seul le propriétaire des fichiers peut lire.
 const INSTALL_CODE_PATH = __DIR__ . DIRECTORY_SEPARATOR . '..' . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'install-code.php';
-$needsCode = !(PHP_SAPI === 'cli-server' && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true));
-if ($needsCode && !is_file(INSTALL_CODE_PATH)) {
+if (!is_file(INSTALL_CODE_PATH)) {
     if (!is_dir(dirname(INSTALL_CODE_PATH))) @mkdir(dirname(INSTALL_CODE_PATH), 0750, true);
     if (@file_put_contents(INSTALL_CODE_PATH, '<?php exit; // Code installation : ' . bin2hex(random_bytes(16)) . "\n", LOCK_EX) === false) throw new RuntimeException('Le dossier data doit être accessible en écriture.');
     @chmod(INSTALL_CODE_PATH, 0600);
@@ -35,7 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($installStep === 'database') {
         try {
-            if ($needsCode && !install_code_valid(post_string('install_code', 64))) throw new RuntimeException('Code d’installation incorrect.');
+            if (!install_code_valid(post_string('install_code', 64))) throw new RuntimeException('Code d’installation incorrect.');
             $database = database_validate_config([
                 'type' => post_string('database_type', 20),
                 'host' => post_string('database_host', 255),
@@ -140,14 +139,14 @@ $databaseType = old('database_type', 'sqlite');
 <body class="auth-body">
 <main class="auth-card compact auth-install">
     <div class="auth-brand"><span class="brand-mark">A</span><div><b>Atlas</b><small>Installation sécurisée</small></div></div>
-    <div class="auth-heading"><span class="eyebrow">Première configuration</span><h1><?= $step === 'database' ? 'Connectez votre base de données' : ($step === 'admin' ? 'Créez votre compte administrateur' : 'Configurez votre espace de travail') ?></h1><p><?= $step === 'database' ? 'Atlas fonctionne avec SQLite en local, ou MySQL/MariaDB sur votre VPS.' : ($step === 'admin' ? 'Commencez par créer le compte qui administrera votre installation.' : 'Votre compte est prêt. Définissez maintenant l’espace qui accueillera vos projets.') ?></p></div>
+    <div class="auth-heading"><span class="eyebrow">Première configuration</span><h1><?= $step === 'database' ? 'Connectez votre base de données' : ($step === 'admin' ? 'Créez votre compte administrateur' : 'Configurez votre espace de travail') ?></h1><p><?= $step === 'database' ? 'Atlas fonctionne avec SQLite, sans rien configurer, ou avec MySQL/MariaDB.' : ($step === 'admin' ? 'Commencez par créer le compte qui administrera votre installation.' : 'Votre compte est prêt. Définissez maintenant l’espace qui accueillera vos projets.') ?></p></div>
     <div class="install-steps" aria-label="Étapes de l’installation"><span class="install-step <?= $step === 'database' ? 'active' : '' ?>"><b>1</b><span>Base de données</span></span><i></i><span class="install-step <?= $step === 'admin' ? 'active' : '' ?>"><b>2</b><span>Compte admin</span></span><i></i><span class="install-step <?= $step === 'workspace' ? 'active' : '' ?>"><b>3</b><span>Espace</span></span></div>
     <?php if ($error): ?><div class="flash error" role="alert" aria-live="assertive"><span><?= e($error) ?></span><button type="button" class="flash-close" aria-label="Fermer">×</button></div><?php endif; ?>
 
     <?php if ($step === 'database'): ?>
     <form method="post" class="auth-form" autocomplete="off"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="install_step" value="database">
-        <?php if ($needsCode): ?><label>Code d’installation<input name="install_code" required maxlength="64" autocomplete="off"><small>Ouvrez le fichier <b>data/install-code.php</b> sur votre serveur et recopiez le code.</small></label><?php endif; ?>
-        <label>Type de base<select name="database_type" id="databaseType"><option value="sqlite" <?= $databaseType === 'sqlite' ? 'selected' : '' ?>>SQLite (local, sans serveur)</option><option value="mysql" <?= $databaseType === 'mysql' ? 'selected' : '' ?>>MySQL</option><option value="mariadb" <?= $databaseType === 'mariadb' ? 'selected' : '' ?>>MariaDB</option></select></label>
+        <label>Code d’installation<input name="install_code" required maxlength="64" autocomplete="off"><small>Ouvrez le fichier <b>data/install-code.php</b> sur votre serveur et recopiez le code.</small></label>
+        <label>Type de base<select name="database_type" id="databaseType"><option value="sqlite" <?= $databaseType === 'sqlite' ? 'selected' : '' ?>>SQLite (sans serveur de base)</option><option value="mysql" <?= $databaseType === 'mysql' ? 'selected' : '' ?>>MySQL</option><option value="mariadb" <?= $databaseType === 'mariadb' ? 'selected' : '' ?>>MariaDB</option></select></label>
         <div id="remoteDatabaseFields" class="database-remote-fields"><label>Hôte<input name="database_host" value="<?= old('database_host') ?>" placeholder="127.0.0.1"></label><div class="admin-form-grid"><label>Port<input name="database_port" value="<?= old('database_port', '3306') ?>" inputmode="numeric"></label><label>Nom de la base<input name="database_name" value="<?= old('database_name') ?>" placeholder="atlas"></label></div><label>Utilisateur<input name="database_user" value="<?= old('database_user') ?>" autocomplete="username"></label><label>Mot de passe<input name="database_password" type="password" autocomplete="off"></label><small>Pour MySQL et MariaDB, créez la base et l’utilisateur sur le VPS avant de continuer.</small></div>
         <button class="button primary full" type="submit">Tester et continuer <span>→</span></button>
     </form>

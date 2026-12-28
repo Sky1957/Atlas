@@ -9,7 +9,7 @@ require_once __DIR__ . '/../functions.php';
 defined('DISCORD_API') || define('DISCORD_API', 'https://discord.com/api/v10');
 const DISCORD_FILE_PREFIX = "<?php exit; ?>\n";
 const DISCORD_CALLS_PER_FLUSH = 5;
-const DISCORD_READ_ACTIONS = ['read_notifications', 'get_card', 'get_whiteboard', 'save_whiteboard', 'upload_whiteboard_image', 'toggle_star', 'toggle_theme', 'switch_workspace'];
+const DISCORD_READ_ACTIONS = ['read_notifications', 'get_card', 'get_whiteboard', 'save_whiteboard', 'upload_whiteboard_image', 'toggle_star', 'toggle_theme', 'switch_workspace', ...TWOFA_ACTIONS];
 
 /* ---------- Réglages et état ---------- */
 function discord_path(): string
@@ -350,18 +350,7 @@ function discord_watch(string $action, array $user): void
     ob_start();
     register_shutdown_function(static function () use ($action, $removed): void {
         try {
-            session_write_close();
-            ignore_user_abort(true);
-            if (function_exists('fastcgi_finish_request')) {
-                fastcgi_finish_request();
-            } else {
-                if (!headers_sent() && ob_get_level() > 0 && !ini_get('zlib.output_compression')) {
-                    header('Content-Length: ' . ob_get_length());
-                    header('Connection: close');
-                }
-                while (ob_get_level() > 0) ob_end_flush();
-                flush();
-            }
+            send_response_first();
             if (db()->inTransaction()) db()->rollBack();
             if ($removed) {
                 $exists = db()->prepare('SELECT 1 FROM ' . $removed['table'] . ' WHERE id = ?');
@@ -439,7 +428,7 @@ function discord_admin_section(array $projects): void
             <article class="adm-card adm-update adm-span-2">
                 <div class="adm-card-head"><div><h2><?= $state ? 'Relié à Discord' : 'Relier un salon Discord' ?></h2><p><?= $state ? 'Webhook « ' . e($state['name'] ?? '') . ' ». Son adresse est gardée secrète et n’est pas réaffichée.' : 'Atlas y publie vos tableaux et tout ce qui s’y passe.' ?></p></div></div>
                 <?php if (!empty($state['error'])): ?><p class="adm-update-note is-warn"><?= e($state['error']) ?></p><?php endif; ?>
-                <?php if (!extension_loaded('curl')): ?><p class="adm-update-note is-warn">L’extension PHP curl doit être activée. lancer.bat s’en charge tout seul.</p><?php endif; ?>
+                <?php if (!extension_loaded('curl')): ?><p class="adm-update-note is-warn">L’extension PHP curl doit être activée sur le serveur.</p><?php endif; ?>
                 <form class="admin-form" method="post" action="<?= $actionUrl ?>"><?= $hidden('save_discord') ?>
                     <label>Adresse du webhook<input name="webhook" type="password" maxlength="300" autocomplete="new-password" placeholder="<?= $state ? 'Laisser vide pour garder le webhook actuel' : 'https://discord.com/api/webhooks/…' ?>" <?= $state ? '' : 'required' ?>></label>
                     <div class="field"><span class="field-title">Tableaux visibles sur Discord</span>

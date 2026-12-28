@@ -1,6 +1,14 @@
 <?php
 declare(strict_types=1);
 
+// Beaucoup de serveurs envoient toutes les adresses à index.php : sans ce relais, /login ouvrirait l'accueil,
+// qui renverrait vers /login, sans fin.
+if (!defined('ATLAS_ROUTE')) {
+    define('ATLAS_VIA_INDEX', true);
+    require __DIR__ . '/router.php';
+    exit;
+}
+
 require_once __DIR__ . '/functions.php';
 $user = require_login();
 $workspace = active_workspace($user);

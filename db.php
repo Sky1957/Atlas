@@ -71,6 +71,8 @@ function database_connect(array $config): PDO
     } else {
         $pdo->exec('PRAGMA foreign_keys = ON');
         $pdo->exec('PRAGMA journal_mode = WAL');
+        // Avec WAL, NORMAL évite une écriture forcée sur le disque à chaque modification, sans risque d'abîmer la base.
+        $pdo->exec('PRAGMA synchronous = NORMAL');
         if (is_file(DB_PATH)) @chmod(DB_PATH, 0600);
     }
     return $pdo;
@@ -99,7 +101,7 @@ function db(): PDO
     $config = database_config();
     try {
         $GLOBALS['atlas_pdo'] = database_connect($config);
-        ensure_base_schema($GLOBALS['atlas_pdo']);
+        upgrade_schema($GLOBALS['atlas_pdo']);
         return $GLOBALS['atlas_pdo'];
     } catch (Throwable $e) {
         $GLOBALS['atlas_pdo'] = null;
@@ -147,6 +149,34 @@ function db_insert_ignore_sql(string $table, string $columns, string $values): s
     return db_insert_ignore_prefix() . $table . ' (' . $columns . ') VALUES ' . $values;
 }
 
+// Vérifier toutes les tables à chaque page coûtait des dizaines de requêtes : on ne le fait que si db.php a changé.
+// La marque est dans la base elle-même, pour rester juste si une ancienne sauvegarde est restaurée.
+function upgrade_schema(PDO $pdo): void
+{
+    $version = (int)hexdec(hash_file('crc32b', __FILE__)) & 0x7fffffff;
+    if (db_driver($pdo) === 'sqlite') {
+        if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() === $version) return;
+        ensure_base_schema($pdo);
+        if (schema_complete($pdo)) $pdo->exec('PRAGMA user_version = ' . $version);
+        return;
+    }
+    try {
+        if ((int)$pdo->query('SELECT version FROM schema_version')->fetchColumn() === $version) return;
+    } catch (PDOException $ignored) {
+        // Première ouverture avec cette version : la table n'existe pas encore.
+    }
+    ensure_base_schema($pdo);
+    if (!schema_complete($pdo)) return;
+    $pdo->exec('CREATE TABLE IF NOT EXISTS schema_version (id TINYINT UNSIGNED NOT NULL PRIMARY KEY, version INT UNSIGNED NOT NULL) ENGINE=InnoDB');
+    $pdo->exec('REPLACE INTO schema_version (id, version) VALUES (1, ' . $version . ')');
+}
+
+// La migration vers les listes peut échouer sans bruit : dans ce cas, on la retente à la page suivante.
+function schema_complete(PDO $pdo): bool
+{
+    return $pdo->query('SELECT 1 FROM tasks WHERE list_id IS NULL LIMIT 1')->fetchColumn() === false;
+}
+
 function ensure_base_schema(PDO $pdo): void
 {
     if (db_driver($pdo) === 'sqlite') {
@@ -175,8 +205,8 @@ SQL);
     // mais pas encore les colonnes ajoutées avec les espaces de travail.
     $tables = db_table_names($pdo);
     $driver = db_driver($pdo);
-    $addColumn = static function (string $table, string $column, string $definition) use ($pdo, $tables): void {
-        if (!in_array($table, $tables, true)) return;
+    $addColumn = static function (string $table, string $column, string $definition) use ($pdo): void {
+        if (!in_array($table, db_table_names($pdo), true)) return;
         if (in_array($column, db_table_columns($pdo, $table), true)) return;
         $pdo->exec('ALTER TABLE ' . $table . ' ADD COLUMN ' . $column . ' ' . $definition);
     };
@@ -203,6 +233,12 @@ SQL);
     migrate_tasks_to_lists($pdo);
     // Permissions personnalisées d'un compte (JSON) : seulement ce qui diffère de son rôle.
     $addColumn('users', 'permissions', 'TEXT NULL');
+    // Connexion par code et A2F (app/twofa.php).
+    $addColumn('users', 'login_mode', $driver === 'sqlite' ? "TEXT NOT NULL DEFAULT 'password'" : "VARCHAR(10) NOT NULL DEFAULT 'password'");
+    $addColumn('users', 'twofa_email', $driver === 'sqlite' ? 'INTEGER NOT NULL DEFAULT 0' : 'TINYINT(1) NOT NULL DEFAULT 0');
+    $addColumn('users', 'totp_secret', $driver === 'sqlite' ? 'TEXT NULL' : 'VARCHAR(64) NULL');
+    $addColumn('users', 'totp_last_step', $driver === 'sqlite' ? 'INTEGER NOT NULL DEFAULT 0' : 'BIGINT NOT NULL DEFAULT 0');
+    $addColumn('users', 'recovery_codes', 'TEXT NULL');
 
     // Fonctionnalités des cartes : étiquettes, membres de carte, checklists, commentaires, activité, favoris.
     $hadLabels = in_array('labels', $tables, true);
@@ -260,7 +296,7 @@ SQL);
     }
     if (!$hadLabels) migrate_priority_and_assignee($pdo);
 
-    foreach ([
+    $indexes = [
         'CREATE INDEX idx_tasks_project_status ON tasks(project_id, status)',
         'CREATE INDEX idx_tasks_project_status_position ON tasks(project_id, status, position, id)',
         'CREATE INDEX idx_tasks_list_position ON tasks(list_id, position, id)',
@@ -270,7 +306,15 @@ SQL);
         'CREATE INDEX idx_workspace_members_user ON workspace_members(user_id)',
         'CREATE INDEX idx_audit_created ON audit_logs(created_at)',
         'CREATE INDEX idx_login_ip_created ON login_attempts(ip_address, created_at)',
-    ] as $indexSql) {
+        'CREATE INDEX idx_login_email_created ON login_attempts(email, created_at)',
+    ];
+    // MySQL indexe lui-même les clés étrangères, pas SQLite : sans eux, chaque carte relisait tous les commentaires.
+    if ($driver === 'sqlite') {
+        foreach (['comments' => 'task_id', 'card_events' => 'task_id', 'attachments' => 'task_id', 'checklists' => 'task_id', 'checklist_items' => 'checklist_id', 'labels' => 'project_id', 'card_labels' => 'label_id', 'card_members' => 'user_id', 'card_buttons' => 'automation_id', 'project_members' => 'user_id', 'automations' => 'project_id', 'notifications' => 'task_id', 'whiteboard_images' => 'project_id'] as $table => $column) {
+            $indexes[] = 'CREATE INDEX idx_' . $table . '_' . $column . ' ON ' . $table . '(' . $column . ')';
+        }
+    }
+    foreach ($indexes as $indexSql) {
         try { $pdo->exec($indexSql); } catch (Throwable $ignored) { }
     }
 }

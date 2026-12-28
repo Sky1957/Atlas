@@ -1,5 +1,18 @@
-# Copier ces règles dans /home/container/nginx/conf.d/default.conf
-# Garder la configuration PHP-FPM de l'egg inchangée.
+# Copier ce fichier dans /etc/nginx/snippets/atlas.conf, puis l'inclure dans le bloc server du site :
+#     include snippets/atlas.conf;
+# Le bloc server garde sa règle PHP-FPM et ne doit pas avoir d'autre règle « location / ».
+
+# Vitesse : textes compressés, et styles et scripts gardés par le navigateur (leur adresse change avec le fichier).
+gzip on;
+gzip_vary on;
+gzip_proxied any;
+gzip_min_length 1024;
+gzip_types text/css text/javascript application/javascript application/json image/svg+xml;
+
+location ^~ /assets/ {
+    expires 1y;
+    try_files $uri @atlas_router;
+}
 
 location / {
     try_files $uri $uri/ @atlas_router;

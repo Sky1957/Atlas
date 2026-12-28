@@ -5,15 +5,16 @@ const APP_NAME = 'Atlas';
 const APP_ENV = 'production';
 
 // À augmenter à chaque release : le tag GitHub doit porter le même numéro (v1.0.0 -> v1.1.0).
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.1';
 // Dépôt GitHub des mises à jour, au format « proprietaire/depot ».
 const ATLAS_REPO = 'Sky1957/Atlas';
 // Fichiers des versions précédentes devenus inutiles : déplacés dans la sauvegarde s'ils sont encore là.
-const OBSOLETE_FILES = ['action.php', 'admin.php', 'attachment.php', 'auth.php', 'discord.php', 'install.php', 'login.php', 'logout.php', 'profile.php', 'whiteboard.php'];
+const OBSOLETE_FILES = ['action.php', 'admin.php', 'attachment.php', 'auth.php', 'discord.php', 'install.php', 'login.php', 'logout.php', 'profile.php', 'whiteboard.php', 'lancer.bat', 'reset.bat'];
 
 // Réglages propres à ce serveur (DB_PATH, GITHUB_TOKEN) : ce fichier n'est jamais remplacé par une mise à jour.
 const LOCAL_CONFIG_PATH = __DIR__ . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'local.php';
 if (is_file(LOCAL_CONFIG_PATH)) require_once LOCAL_CONFIG_PATH;
+// (DISABLE_2FA à true dans ce fichier : se reconnecter avec le mot de passe seul, si plus aucun code n'arrive.)
 // Jeton de lecture, utile seulement si le dépôt est privé.
 defined('GITHUB_TOKEN') || define('GITHUB_TOKEN', '');
 
@@ -188,13 +189,17 @@ function redirect(string $path): never
     exit;
 }
 
+const TWOFA_ACTIONS = ['unlock_security', 'save_login_mode', 'start_totp', 'confirm_totp', 'cancel_setup', 'remove_totp', 'start_email_codes', 'confirm_email_codes', 'remove_email_codes', 'new_recovery_codes'];
+
 function action_return_url(string $action): string
 {
     if ($action === 'create_user') return route_url('admin', ['section' => 'users'], 'add-user');
-    if (in_array($action, ['toggle_user', 'save_permissions', 'update_user', 'delete_user', 'reset_password'], true)) return route_url('admin', ['section' => 'users', 'user' => post_int('user_id')]);
+    if (in_array($action, ['toggle_user', 'save_permissions', 'update_user', 'delete_user', 'reset_password', 'reset_twofa'], true)) return route_url('admin', ['section' => 'users', 'user' => post_int('user_id')]);
     if ($action === 'toggle_project_status') return route_url('admin', ['section' => 'projects']);
     if (in_array($action, ['maintenance_vacuum', 'maintenance_cleanup', 'export_audit'], true)) return route_url('admin', ['section' => 'security']);
     if (in_array($action, ['save_discord', 'repost_discord', 'disconnect_discord'], true)) return route_url('admin', ['section' => 'discord']);
+    if (in_array($action, ['save_mail', 'disconnect_mail'], true)) return route_url('admin', ['section' => 'mail']);
+    if (in_array($action, TWOFA_ACTIONS, true)) return route_url('profile', [], 'connexion');
     if (in_array($action, ['check_update', 'install_update'], true)) return route_url('admin', ['section' => 'updates']);
     if (in_array($action, ['update_profile', 'change_password'], true)) return route_url('profile');
     if (in_array($action, ['move_task', 'delete_task', 'create_task', 'update_task', 'create_list', 'rename_list', 'move_list', 'delete_list', 'update_project', 'add_project_member', 'remove_project_member'], true)) {
@@ -242,8 +247,7 @@ function is_installed(): bool
 {
     try {
         $pdo = db();
-        $tables = db_table_names($pdo);
-        return in_array('users', $tables, true) && (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn() > 0;
+        return $pdo->query('SELECT 1 FROM users LIMIT 1')->fetchColumn() !== false;
     } catch (Throwable $e) {
         // Une base en panne ne doit pas rouvrir l'installation : un visiteur pourrait devenir administrateur.
         if (is_file(DATABASE_CONFIG_PATH) || is_file(DB_PATH)) throw $e;

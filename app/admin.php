@@ -4,6 +4,7 @@ if (!defined('ATLAS_ROUTE')) { http_response_code(404); exit; } // Page ouverte 
 require_once __DIR__ . '/../functions.php';
 require_once __DIR__ . '/../update.php';
 require_once __DIR__ . '/discord.php';
+require_once __DIR__ . '/twofa.php';
 
 $user = require_role('admin');
 $pdo = db();
@@ -13,13 +14,14 @@ $sections = [
     'users' => ['label' => 'Utilisateurs', 'icon' => '♙'],
     'projects' => ['label' => 'Tableaux', 'icon' => '▦'],
     'security' => ['label' => 'Sécurité', 'icon' => '✓'],
+    'mail' => ['label' => 'E-mails', 'icon' => '✉'],
     'discord' => ['label' => 'Discord', 'icon' => '☍'],
     'updates' => ['label' => 'Mises à jour', 'icon' => '⇪'],
 ];
 $requestedSection = $_GET['section'] ?? 'overview';
 $activeSection = is_string($requestedSection) && isset($sections[$requestedSection]) ? $requestedSection : 'overview';
 
-$users = $pdo->query('SELECT u.id, u.name, u.email, u.role, u.permissions, u.is_active, u.last_login_at, u.created_at, (SELECT COUNT(*) FROM card_members cm JOIN tasks t ON t.id = cm.task_id WHERE cm.user_id = u.id AND t.archived = 0) AS card_count FROM users u ORDER BY u.created_at DESC, u.id DESC')->fetchAll();
+$users = $pdo->query('SELECT u.id, u.name, u.email, u.role, u.permissions, u.login_mode, u.twofa_email, u.totp_secret, u.is_active, u.last_login_at, u.created_at, (SELECT COUNT(*) FROM card_members cm JOIN tasks t ON t.id = cm.task_id WHERE cm.user_id = u.id AND t.archived = 0) AS card_count FROM users u ORDER BY u.created_at DESC, u.id DESC')->fetchAll();
 $projects = $pdo->query('SELECT p.*, u.name AS owner_name, w.name AS workspace_name,
     (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.archived = 0) AS task_count,
     (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.archived = 0 AND t.completed = 1) AS done_count,
@@ -57,7 +59,7 @@ foreach ([['tasks', 'cards'], ['comments', 'comments']] as [$table, $key]) {
 $maxDay = max(1, ...array_map(static fn(array $d): int => $d['cards'] + $d['comments'], array_values($days)));
 $weekdays = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
 $roleNames = ['admin' => 'Administrateur', 'manager' => 'Manager', 'member' => 'Membre'];
-$auditNames = ['login' => 'Connexion', 'logout' => 'Déconnexion', 'create' => 'Création', 'update' => 'Modification', 'delete' => 'Suppression', 'move' => 'Déplacement', 'comment' => 'Commentaire', 'automation' => 'Automatisation', 'create_user' => 'Création d’un compte', 'toggle_user' => 'Compte activé / désactivé', 'toggle_active' => 'Compte activé / désactivé', 'change_role' => 'Changement de rôle', 'change_permissions' => 'Rôle et permissions modifiés', 'update_user' => 'Compte modifié', 'delete_user' => 'Compte supprimé', 'reset_password' => 'Mot de passe réinitialisé', 'update_profile' => 'Profil modifié', 'change_password' => 'Mot de passe changé', 'add_member' => 'Membre ajouté', 'remove_member' => 'Membre retiré', 'install_update' => 'Mise à jour d’Atlas', 'save_discord' => 'Discord relié', 'disconnect_discord' => 'Discord déconnecté'];
+$auditNames = ['login' => 'Connexion', 'logout' => 'Déconnexion', 'create' => 'Création', 'update' => 'Modification', 'delete' => 'Suppression', 'move' => 'Déplacement', 'comment' => 'Commentaire', 'automation' => 'Automatisation', 'create_user' => 'Création d’un compte', 'toggle_user' => 'Compte activé / désactivé', 'toggle_active' => 'Compte activé / désactivé', 'change_role' => 'Changement de rôle', 'change_permissions' => 'Rôle et permissions modifiés', 'update_user' => 'Compte modifié', 'delete_user' => 'Compte supprimé', 'reset_password' => 'Mot de passe réinitialisé', 'update_profile' => 'Profil modifié', 'change_password' => 'Mot de passe changé', 'add_member' => 'Membre ajouté', 'remove_member' => 'Membre retiré', 'install_update' => 'Mise à jour d’Atlas', 'save_discord' => 'Discord relié', 'disconnect_discord' => 'Discord déconnecté', 'save_mail' => 'Envoi d’e-mails réglé', 'disconnect_mail' => 'Envoi d’e-mails arrêté', 'change_login_mode' => 'Connexion ou A2F modifiée', 'reset_twofa' => 'A2F désactivée par un administrateur'];
 $account = null;
 if ($activeSection === 'users' && isset($_GET['user'])) {
     foreach ($users as $item) if ((int)$item['id'] === (int)$_GET['user']) $account = $item;
@@ -96,6 +98,9 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
     <nav class="adm-tabs" aria-label="Sections de l’administration">
         <?php foreach ($sections as $key => $section): ?><a class="adm-tab <?= $activeSection === $key ? 'is-active' : '' ?>" href="<?= e($sectionUrl($key)) ?>" <?= $activeSection === $key ? 'aria-current="page"' : '' ?>><span aria-hidden="true"><?= e($section['icon']) ?></span><?= e($section['label']) ?><?php if ($key === 'updates' && $update['available']): ?><b class="adm-badge" aria-label="1 mise à jour disponible">1</b><?php endif; ?></a><?php endforeach; ?>
     </nav>
+
+    <?php /* Avec les règles fournies, Nginx envoie /admin à router.php. S'il passe par index.php, elles manquent et data/ est public. */
+    if (defined('ATLAS_VIA_INDEX') && stripos((string)($_SERVER['SERVER_SOFTWARE'] ?? ''), 'nginx') !== false): ?><p class="adm-update-note is-warn" role="alert"><b>Vos données privées sont peut-être téléchargeables.</b> Les règles de <code>nginx-router.conf.example</code> ne sont pas actives sur ce serveur. Ajoutez-les à la configuration de Nginx, puis redémarrez-le (voir README, « Nginx »).</p><?php endif; ?>
 
     <?php if ($activeSection === 'overview'): ?>
         <section class="adm-kpis">
@@ -164,6 +169,12 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
                         <button class="button secondary" type="submit">Changer le mot de passe</button>
                     </form>
                 </article>
+                <article class="adm-card">
+                    <div class="adm-card-head"><div><h2>Connexion</h2><p><?= e(LOGIN_MODES[login_mode($account)]['label']) ?></p></div></div>
+                    <?php if ($isMe): ?><a class="button secondary" href="<?= e(route_url('profile', [], 'connexion')) ?>">Régler mon A2F</a>
+                    <?php elseif ($account['login_mode'] !== 'password'): ?><form method="post" action="<?= $actionUrl ?>" data-confirm="Désactiver l’A2F de <?= e($account['name']) ?> ? Ce compte se connectera avec son mot de passe seul."><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="reset_twofa"><input type="hidden" name="user_id" value="<?= $accountId ?>"><button class="button secondary" type="submit">Désactiver les codes</button></form>
+                    <?php else: ?><p class="muted-block">Chaque personne active son A2F depuis son profil.</p><?php endif; ?>
+                </article>
                 <?php if (!$isMe): ?>
                 <article class="adm-card">
                     <div class="adm-card-head"><div><h2>Accès au compte</h2><p><?= $isOn ? 'Désactiver bloque la connexion sans rien effacer.' : 'Ce compte ne peut plus se connecter.' ?></p></div></div>
@@ -224,6 +235,8 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
             <?php endforeach; ?>
             <?php if (!$projects): ?><p class="muted-block">Aucun tableau pour l’instant.</p><?php endif; ?>
         </div>
+
+    <?php elseif ($activeSection === 'mail'): mail_admin_section($user); ?>
 
     <?php elseif ($activeSection === 'discord'): discord_admin_section($projects); ?>
 

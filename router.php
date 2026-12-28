@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 // Apache peut servir Atlas depuis un sous-dossier : garder alors ce dossier dans les adresses.
 $script = (string)($_SERVER['SCRIPT_NAME'] ?? '');
-$_SERVER['SCRIPT_NAME'] = PHP_SAPI !== 'cli-server' && str_ends_with($script, '/router.php') ? substr($script, 0, -strlen('router.php')) . 'index.php' : '/index.php';
+$_SERVER['SCRIPT_NAME'] = preg_match('#/(?:router|index)\.php$#', $script) ? dirname($script) . '/index.php' : '/index.php';
+$_SERVER['SCRIPT_NAME'] = preg_replace('#^[/\\\\]+#', '/', $_SERVER['SCRIPT_NAME']);
 
 function page_not_found(): never
 {
@@ -18,18 +19,17 @@ function page_not_found(): never
 }
 
 // Nginx and Apache internally dispatch to /router.php, so keep the original public path explicit.
-// Avec le serveur intégré de PHP, ce paramètre viendrait du visiteur et contournerait les blocages.
-$forwardedValue = PHP_SAPI === 'cli-server' ? '' : ($_GET['__route'] ?? '');
+$forwardedValue = $_GET['__route'] ?? '';
 $forwardedPath = is_string($forwardedValue) ? $forwardedValue : '';
 if ($forwardedPath !== '') unset($_GET['__route']);
 $path = $forwardedPath !== '' ? $forwardedPath : (parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/');
+$folder = dirname($_SERVER['SCRIPT_NAME']);
+if ($forwardedPath === '' && strlen($folder) > 1 && str_starts_with($path, $folder . '/')) $path = substr($path, strlen($folder));
 $decodedPath = rawurldecode($path);
 if ($decodedPath === '' || str_contains($decodedPath, "\0") || str_contains($decodedPath, '\\') || preg_match('#(^|/)\.\.?(/|$)|(^|/)\.#', $decodedPath)) page_not_found();
 $path = '/' . trim($decodedPath, '/');
 
-// Only these files are served as is. Everything else (data, sources, notes, backups) must match a route below.
-if (in_array($path, ['/robots.txt', '/robot.txt', '/humain.txt', '/huamin.txt'], true)) return false;
-if (preg_match('#^/assets/.+\.(?:css|js|png|jpe?g|gif|svg|webp|ico|woff2?)$#i', $path) && is_file(__DIR__ . $path)) return false;
+// Nginx et Apache servent eux-mêmes assets/ et les .txt publics. Tout le reste doit correspondre à une route ci-dessous.
 
 // Old addresses such as /login.php use the same routes.
 $path = preg_replace('/\.php$/', '', $path);
