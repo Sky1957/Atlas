@@ -13,6 +13,7 @@
   const NOTE_COLORS = ['#fff1a8', '#c8f2d9', '#cfe1ff', '#ffd6ec', '#e3dcff', '#ffe0c2', '#e9ebee'];
   const INK_COLORS = ['#1d2330', '#0d7a6f', '#3a5bd9', '#c8423a', '#d0612b', '#7a4fd0', '#b8487e'];
   const HEX = /^#[0-9a-f]{6}$/i;
+  const noteInk = (color) => (window.atlasInk?.(color) === '#ffffff' ? '#ffffff' : '#172b4d');
 
   const stage = $('[data-wb-stage]');
   const svg = $('[data-wb-svg]');
@@ -155,7 +156,7 @@
     if (item.type === 'note') {
       g.appendChild(node('rect', { x: item.x + 2, y: item.y + 4, width: item.w, height: item.h, rx: 4, fill: '#091e42', opacity: 0.12 }));
       g.appendChild(node('rect', { x: item.x, y: item.y, width: item.w, height: item.h, rx: 4, fill: item.color }));
-      if (editingId !== item.id) g.appendChild(textBlock(item, { size: 16, color: '#172b4d', padding: 14, center: false }).text);
+      if (editingId !== item.id) g.appendChild(textBlock(item, { size: 16, color: noteInk(item.color), padding: 14, center: false }).text);
     } else if (item.type === 'text') {
       g.appendChild(node('rect', { x: item.x, y: item.y, width: item.w, height: item.h, fill: 'transparent' }));
       if (editingId !== item.id) {
@@ -209,16 +210,27 @@
     const palette = isNote ? NOTE_COLORS : INK_COLORS;
     const current = item ? item.color : (isNote ? colors.note : colors.ink);
     const box = $('[data-wb-colors]');
+    const pick = (color) => {
+      if (isNote) colors.note = color; else colors.ink = color;
+      if (item) { pushUndo(); item.color = color; touched(item.id); render(); scheduleSave(); }
+      renderProps();
+    };
+    const free = document.createElement('label');
+    const input = document.createElement('input');
+    const isFree = !palette.includes(current);
+    free.className = `wb-color color-free${isFree ? ' selected is-active' : ''}`; free.title = 'Choisir ma couleur';
+    if (isFree) free.style.background = current;
+    input.type = 'color'; input.value = current; input.setAttribute('aria-label', 'Choisir ma couleur');
+    input.addEventListener('input', () => { free.style.background = input.value; });
+    input.addEventListener('change', () => pick(input.value));
+    free.append(input);
     box.replaceChildren(...palette.map((color) => {
       const button = document.createElement('button');
       button.type = 'button'; button.className = `wb-color${color === current ? ' is-active' : ''}`; button.title = color; button.setAttribute('aria-label', `Couleur ${color}`);
       button.style.background = color;
-      button.addEventListener('click', () => {
-        if (isNote) colors.note = color; else colors.ink = color;
-        if (item) { pushUndo(); item.color = color; touched(item.id); render(); scheduleSave(); } else renderProps();
-      });
+      button.addEventListener('click', () => pick(color));
       return button;
-    }));
+    }), free);
     const props = $('[data-wb-props]');
     props.classList.toggle('has-selection', Boolean(item));
     props.hidden = !item && !['note', 'text', 'rect', 'ellipse', 'arrow', 'line', 'pen'].includes(tool);
@@ -362,7 +374,7 @@
     editor.style.height = `${Math.max(item.h, size * 1.6) * view.zoom}px`;
     editor.style.fontSize = `${size * view.zoom}px`;
     editor.style.padding = `${(item.type === 'note' ? 14 : item.type === 'text' ? 2 : 12) * view.zoom}px`;
-    editor.style.color = item.type === 'note' ? '#172b4d' : item.color;
+    editor.style.color = item.type === 'note' ? noteInk(item.color) : item.color;
     editor.style.textAlign = item.type === 'rect' || item.type === 'ellipse' ? 'center' : 'left';
     editor.style.background = item.type === 'note' ? item.color : 'transparent';
   }
@@ -470,17 +482,21 @@
       revision = data.revision;
       sentDirty.forEach((id) => dirtyIds.delete(id)); sentDeleted.forEach((id) => deletedIds.delete(id));
       setStatus(dirtyIds.size || deletedIds.size ? 'Modifications non enregistrées…' : 'Enregistré', dirtyIds.size || deletedIds.size ? 'pending' : 'ok');
-    } catch (error) { setStatus(`⚠ ${error.message}`, 'error'); clearTimeout(saveTimer); saveTimer = setTimeout(save, 5000); }
+    } catch (error) { setStatus(`${error.message}`, 'error'); clearTimeout(saveTimer); saveTimer = setTimeout(save, 5000); }
     saving = false;
   }
+  const busy = () => document.hidden || saving || gesture || editingId || dirtyIds.size || deletedIds.size;
   async function poll() {
-    if (document.hidden || saving || gesture || editingId || dirtyIds.size || deletedIds.size) return;
+    if (busy()) return;
     try {
-      const data = await post({ action: 'get_whiteboard' });
-      if (data.revision > revision) { revision = data.revision; elements = sanitize(data.data?.elements || []); if (selectedId && !byId(selectedId)) selectedId = null; render(); setStatus('Mis à jour par un autre membre', 'ok'); }
+      const data = await post({ action: 'get_whiteboard', revision });
+      // Un dessin commencé pendant la requête ne doit pas être effacé : l’enregistrement fusionnera les deux versions.
+      if (data.revision > revision && !busy()) { revision = data.revision; elements = sanitize(data.data?.elements || []); if (selectedId && !byId(selectedId)) selectedId = null; render(); setStatus('Mis à jour par un autre membre', 'ok'); }
     } catch (error) { /* hors ligne : on réessaiera */ }
   }
-  setInterval(poll, 5000);
+  const pollLoop = () => poll().finally(() => setTimeout(pollLoop, 1500));
+  pollLoop();
+  document.addEventListener('visibilitychange', poll);
   window.addEventListener('beforeunload', (event) => { if (dirtyIds.size || deletedIds.size) { event.preventDefault(); event.returnValue = ''; } });
 
   /* ---------- Images : coller, glisser-déposer, importer ---------- */
@@ -494,8 +510,8 @@
     const rect = svg.getBoundingClientRect();
     let point = toWorld(clientX ?? lastPointer?.x ?? rect.left + rect.width / 2, clientY ?? lastPointer?.y ?? rect.top + rect.height / 2);
     for (const file of files) {
-      if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) { setStatus('⚠ Seules les images PNG, JPEG, GIF et WebP sont acceptées.', 'error'); continue; }
-      if (file.size > 10 * 1024 * 1024) { setStatus('⚠ Image trop lourde (10 Mo maximum).', 'error'); continue; }
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) { setStatus('Seules les images PNG, JPEG, GIF et WebP sont acceptées.', 'error'); continue; }
+      if (file.size > 10 * 1024 * 1024) { setStatus('Image trop lourde (10 Mo maximum).', 'error'); continue; }
       setStatus('Envoi de l’image…', 'pending');
       const body = new FormData();
       body.append('_csrf', csrf); body.append('action', 'upload_whiteboard_image'); body.append('project_id', String(initial.project_id)); body.append('file', file, file.name || 'image.png');
@@ -509,7 +525,7 @@
         const item = create({ id: uid(), type: 'image', x: point.x - w / 2, y: point.y - (w * ratio) / 2, w, h: w * ratio, image_id: data.image_id, color: INK_COLORS[0] });
         setTool('select'); selectedId = item.id; render();
         point = { x: point.x + 32, y: point.y + 32 };
-      } catch (error) { setStatus(`⚠ ${error.message}`, 'error'); }
+      } catch (error) { setStatus(`${error.message}`, 'error'); }
     }
   }
   document.addEventListener('paste', (event) => {

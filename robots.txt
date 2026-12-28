@@ -1,0 +1,10 @@
+# https://www.robotstxt.org/
+User-agent: *
+Disallow: /action
+Disallow: /admin
+Disallow: /attachment
+Disallow: /data/
+Disallow: /install
+Disallow: /profile
+Disallow: /projects
+Disallow: /whiteboard

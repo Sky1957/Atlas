@@ -213,11 +213,13 @@ SQL);
     if ($driver === 'sqlite') {
         $addColumn('workspaces', 'color', "TEXT NOT NULL DEFAULT '#5c9973'");
         $addColumn('projects', 'workspace_id', 'INTEGER NULL');
+        $addColumn('projects', 'revision', 'INTEGER NOT NULL DEFAULT 0');
         $addColumn('workspace_members', 'role', "TEXT NOT NULL DEFAULT 'member'");
         $addColumn('tasks', 'position', 'INTEGER NOT NULL DEFAULT 0');
     } else {
         $addColumn('workspaces', 'color', "VARCHAR(7) NOT NULL DEFAULT '#5c9973'");
         $addColumn('projects', 'workspace_id', 'INT UNSIGNED NULL');
+        $addColumn('projects', 'revision', 'INT UNSIGNED NOT NULL DEFAULT 0');
         $addColumn('workspace_members', 'role', "VARCHAR(20) NOT NULL DEFAULT 'member'");
         $addColumn('tasks', 'position', 'INT NOT NULL DEFAULT 0');
     }
@@ -239,6 +241,10 @@ SQL);
     $addColumn('users', 'totp_secret', $driver === 'sqlite' ? 'TEXT NULL' : 'VARCHAR(64) NULL');
     $addColumn('users', 'totp_last_step', $driver === 'sqlite' ? 'INTEGER NOT NULL DEFAULT 0' : 'BIGINT NOT NULL DEFAULT 0');
     $addColumn('users', 'recovery_codes', 'TEXT NULL');
+    // Thème du compte et ses propres couleurs (app/theme.php) ; couleur facultative d'une liste.
+    $addColumn('users', 'theme', 'VARCHAR(40) NULL');
+    $addColumn('users', 'custom_theme', 'VARCHAR(40) NULL');
+    $addColumn('lists', 'color', 'VARCHAR(7) NULL');
 
     // Fonctionnalités des cartes : étiquettes, membres de carte, checklists, commentaires, activité, favoris.
     $hadLabels = in_array('labels', $tables, true);
@@ -297,6 +303,12 @@ SQL);
         $pdo->exec('CREATE TABLE IF NOT EXISTS notifications (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id INT UNSIGNED NOT NULL, actor_id INT UNSIGNED NULL, task_id INT UNSIGNED NULL, type VARCHAR(20) NOT NULL DEFAULT \'info\', text VARCHAR(600) NOT NULL, read_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE, FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE SET NULL, FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE)' . $engine);
     }
     if (!$hadLabels) migrate_priority_and_assignee($pdo);
+    // Diagramme de Gantt : début d'une carte ; dates et personne d'une sous-tâche (élément de checklist).
+    $dateType = $driver === 'sqlite' ? 'TEXT NULL' : 'DATE NULL';
+    $addColumn('tasks', 'start_date', $dateType);
+    $addColumn('checklist_items', 'start_date', $dateType);
+    $addColumn('checklist_items', 'due_date', $dateType);
+    $addColumn('checklist_items', 'user_id', $driver === 'sqlite' ? 'INTEGER NULL' : 'INT UNSIGNED NULL');
 
     $indexes = [
         'CREATE INDEX idx_tasks_project_status ON tasks(project_id, status)',

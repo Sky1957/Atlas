@@ -10,9 +10,22 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
     exit('Méthode non autorisée.');
 }
-$isAjax = ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'fetch';
+$isAjax = is_fetch_request();
 verify_csrf();
 $action = post_string('action', 60);
+// Signale la modification aux pages ouvertes. Avant discord_watch(), qui répond au navigateur puis continue lentement.
+if (!in_array($action, [...DISCORD_READ_ACTIONS, 'get_notifications'], true)) {
+    // Lu maintenant : après une suppression, la carte ou la liste n'existe plus.
+    $liveBoardId = str_contains($action, 'project') ? 0 : (int)(task_project_id(post_int('task_id')) ?? list_project_id(post_int('list_id')) ?? post_int('project_id'));
+    register_shutdown_function(static function () use ($liveBoardId): void {
+        try {
+            if (db()->inTransaction()) db()->rollBack();
+            touch_board($liveBoardId);
+        } catch (Throwable $exception) {
+            atlas_debug_log($exception);
+        }
+    });
+}
 discord_watch($action, $user);
 
 function json_response(array $data, int $status = 200): never
@@ -62,6 +75,19 @@ function purge_orphan_uploads(): void
     foreach (scandir(UPLOAD_DIR) ?: [] as $file) {
         if (preg_match('/^[a-f0-9]{32}$/', $file) && !isset($known[$file])) @unlink(UPLOAD_DIR . DIRECTORY_SEPARATOR . $file);
     }
+}
+
+// Date envoyée par le navigateur : null si elle est vide.
+function post_date(string $key): ?string
+{
+    $date = post_string($key, 10) ?: null;
+    if (!valid_date($date)) throw new RuntimeException('Date invalide.');
+    return $date;
+}
+
+function check_date_order(?string $start, ?string $due): void
+{
+    if ($start && $due && $start > $due) throw new RuntimeException('Le début doit être avant la fin.');
 }
 
 function checklist_task_id(int $checklistId): int
@@ -140,7 +166,7 @@ try {
             $stmt->execute([$projectId, $listId, $title, post_string('description', 2000), $position, $priority, $user['id']]);
             $taskId = (int)$pdo->lastInsertId();
             audit('create', 'task', $taskId);
-            card_event($taskId, 'a ajouté cette carte à ' . list_name($listId));
+            card_event($taskId, 'a ajouté cette carte à « ' . list_name($listId) . ' »');
             fire_automations($taskId, 'card_created', $listId, $user);
             if ($isAjax) card_response($taskId, $user);
             flash('success', 'Carte créée.');
@@ -156,9 +182,8 @@ try {
             if ($assignee !== null) { $memberCheck = $pdo->prepare('SELECT 1 FROM project_members WHERE project_id = ? AND user_id = ? LIMIT 1'); $memberCheck->execute([$projectId, $assignee]); if (!$memberCheck->fetchColumn()) throw new RuntimeException('Membre invalide pour ce tableau.'); }
             $dueDate = post_string('due_date', 10) ?: null;
             if (!valid_date($dueDate)) throw new RuntimeException('Échéance invalide.');
-            $current = $pdo->prepare('SELECT list_id FROM tasks WHERE id = ?');
-            $current->execute([$taskId]);
-            $oldListId = (int)$current->fetchColumn();
+            $before = task_row($taskId);
+            $oldListId = (int)$before['list_id'];
             $listId = post_int('list_id');
             if ($listId <= 0 || list_project_id($listId) !== $projectId) $listId = $oldListId;
             $pdo->beginTransaction();
@@ -171,6 +196,8 @@ try {
                 if ($pdo->inTransaction()) $pdo->rollBack();
                 throw $exception;
             }
+            card_change_events($taskId, $before, ['title' => $title, 'description' => post_string('description', 2000), 'due_date' => $dueDate]);
+            if ($listId !== $oldListId) card_event($taskId, 'a déplacé cette carte de « ' . list_name($oldListId) . ' » vers « ' . list_name($listId) . ' »');
             audit('update', 'task', $taskId);
             flash('success', 'Carte mise à jour.');
             redirect(route_url('', ['project' => $projectId]));
@@ -183,7 +210,7 @@ try {
             $fromList = $pdo->prepare('SELECT list_id FROM tasks WHERE id = ?');
             $fromList->execute([$taskId]);
             $fromListId = (int)$fromList->fetchColumn();
-            if ($fromListId !== $listId) card_event($taskId, 'a déplacé cette carte de ' . list_name($fromListId) . ' vers ' . list_name($listId));
+            if ($fromListId !== $listId) card_event($taskId, 'a déplacé cette carte de « ' . list_name($fromListId) . ' » vers « ' . list_name($listId) . ' »');
             $pdo->beginTransaction();
             try {
                 place_task($pdo, $taskId, $listId, max(0, post_int('position')));
@@ -229,6 +256,15 @@ try {
             audit('rename', 'list', $listId);
             if ($isAjax) json_response(['ok' => true, 'name' => $name]);
             redirect(route_url('', ['project' => $projectId]));
+        case 'color_list':
+            $listId = post_int('list_id');
+            $projectId = (int)(list_project_id($listId) ?? 0);
+            if (!project_access($projectId, (int)$user['id'])) throw new RuntimeException('Accès refusé.');
+            $color = strtolower(post_string('color', 7));
+            if ($color !== '' && !valid_color($color)) throw new RuntimeException('Cette couleur n’est pas valide.');
+            $pdo->prepare('UPDATE lists SET color = ? WHERE id = ?')->execute([$color ?: null, $listId]);
+            audit('color', 'list', $listId);
+            json_response(['ok' => true]);
         case 'move_list':
             $listId = post_int('list_id');
             $projectId = (int)(list_project_id($listId) ?? 0);
@@ -293,6 +329,12 @@ try {
         case 'save_whiteboard':
             $projectId = post_int('project_id');
             if (!project_access($projectId, (int)$user['id'])) throw new RuntimeException('Accès refusé.');
+            if ($action === 'get_whiteboard') {
+                // Rien de nouveau : ne pas renvoyer tout le dessin à chaque vérification.
+                $known = $pdo->prepare('SELECT revision FROM whiteboards WHERE project_id = ?');
+                $known->execute([$projectId]);
+                if ((int)$known->fetchColumn() === post_int('revision')) json_response(['ok' => true, 'revision' => post_int('revision')]);
+            }
             $current = $pdo->prepare('SELECT data, revision FROM whiteboards WHERE project_id = ?');
             $current->execute([$projectId]);
             $row = $current->fetch() ?: ['data' => '{"elements":[]}', 'revision' => 0];
@@ -348,6 +390,7 @@ try {
             if (!project_access($projectId, (int)$user['id'])) throw new RuntimeException('Accès refusé.');
             if ($action === 'delete_automation') $pdo->prepare('DELETE FROM automations WHERE id = ? AND project_id = ?')->execute([post_int('automation_id'), $projectId]);
             else $pdo->prepare('UPDATE automations SET enabled = 1 - enabled WHERE id = ? AND project_id = ?')->execute([post_int('automation_id'), $projectId]);
+            audit('automation', 'project', $projectId);
             json_response(['ok' => true, 'automations' => board_automations($projectId)]);
         case 'run_card_button':
             $taskId = require_task($user);
@@ -377,12 +420,15 @@ try {
             if (isset($_POST['title'])) { $title = post_string('title', 160); if ($title === '') throw new RuntimeException('Le titre est obligatoire.'); $fields['title'] = $title; }
             if (isset($_POST['description'])) $fields['description'] = post_string('description', 5000);
             if (isset($_POST['due_date'])) { $due = post_string('due_date', 10) ?: null; if (!valid_date($due)) throw new RuntimeException('Échéance invalide.'); $fields['due_date'] = $due; if ($due === null) $fields['due_done'] = 0; }
-            if (isset($_POST['due_done'])) { $fields['due_done'] = post_int('due_done') ? 1 : 0; if ($fields['due_done']) card_event($taskId, 'a marqué l’échéance comme terminée'); }
-            if (isset($_POST['cover'])) { $cover = post_string('cover', 20); $fields['cover'] = array_key_exists($cover, LABEL_COLORS) ? $cover : null; if ($fields['cover'] !== null) $fields['cover_attachment_id'] = null; }
-            if (isset($_POST['completed'])) { $fields['completed'] = post_int('completed') ? 1 : 0; card_event($taskId, $fields['completed'] ? 'a marqué cette carte comme terminée' : 'a marqué cette carte comme non terminée'); }
+            if (isset($_POST['start_date'])) $fields['start_date'] = post_date('start_date');
+            if (isset($_POST['start_date']) || isset($_POST['due_date'])) check_date_order(array_key_exists('start_date', $fields) ? $fields['start_date'] : $before['start_date'], array_key_exists('due_date', $fields) ? $fields['due_date'] : $before['due_date']);
+            if (isset($_POST['due_done'])) { $fields['due_done'] = post_int('due_done') ? 1 : 0; }
+            if (isset($_POST['cover'])) { $fields['cover'] = label_color(post_string('cover', 20), '') ?: null; if ($fields['cover'] !== null) $fields['cover_attachment_id'] = null; }
+            if (isset($_POST['completed'])) { $fields['completed'] = post_int('completed') ? 1 : 0; }
             if ($fields) {
                 $sql = implode(', ', array_map(static fn(string $column): string => $column . ' = ?', array_keys($fields)));
                 $pdo->prepare('UPDATE tasks SET ' . $sql . ', updated_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([...array_values($fields), $taskId]);
+                card_change_events($taskId, $before, $fields);
             }
             if (isset($_POST['list_id'])) {
                 $listId = post_int('list_id');
@@ -393,7 +439,7 @@ try {
                     $pdo->beginTransaction();
                     place_task($pdo, $taskId, $listId, PHP_INT_MAX);
                     $pdo->commit();
-                    card_event($taskId, 'a déplacé cette carte de ' . list_name($oldListId) . ' vers ' . list_name($listId));
+                    card_event($taskId, 'a déplacé cette carte de « ' . list_name($oldListId) . ' » vers « ' . list_name($listId) . ' »');
                     fire_automations($taskId, 'card_moved', $listId, $user);
                 }
             }
@@ -424,21 +470,24 @@ try {
             $attachmentId = (int)$pdo->lastInsertId();
             // La première image jointe devient l'image de couverture.
             if (isset(UPLOAD_IMAGE_TYPES[$mime])) $pdo->prepare('UPDATE tasks SET cover_attachment_id = ?, cover = NULL WHERE id = ? AND cover_attachment_id IS NULL')->execute([$attachmentId, $taskId]);
-            card_event($taskId, 'a joint ' . $filename . ' à cette carte');
+            card_event($taskId, 'a joint le fichier « ' . $filename . ' »');
             audit('upload', 'attachment', $attachmentId);
             fire_automations($taskId, 'attachment_added', 0, $user);
             card_response($taskId, $user);
         case 'delete_attachment':
         case 'set_cover_image':
             $attachmentId = post_int('attachment_id');
-            $row = $pdo->prepare('SELECT task_id, mime FROM attachments WHERE id = ?');
+            $row = $pdo->prepare('SELECT task_id, mime, filename FROM attachments WHERE id = ?');
             $row->execute([$attachmentId]);
             $attachment = $row->fetch();
             $taskId = require_task($user);
             if ($action === 'set_cover_image' && $attachmentId === 0) {
                 $removed = $pdo->prepare('UPDATE tasks SET cover_attachment_id = NULL WHERE id = ? AND cover_attachment_id IS NOT NULL');
                 $removed->execute([$taskId]);
-                if ($removed->rowCount() > 0) fire_automations($taskId, 'cover_changed', 0, $user);
+                if ($removed->rowCount() > 0) {
+                    card_event($taskId, 'a retiré la couverture');
+                    fire_automations($taskId, 'cover_changed', 0, $user);
+                }
                 card_response($taskId, $user);
             }
             if (!$attachment || (int)$attachment['task_id'] !== $taskId) throw new RuntimeException('Pièce jointe introuvable.');
@@ -450,6 +499,7 @@ try {
                 $pdo->prepare('DELETE FROM attachments WHERE id = ?')->execute([$attachmentId]);
                 purge_orphan_uploads();
             }
+            card_event($taskId, $action === 'set_cover_image' ? 'a changé la couverture' : 'a supprimé le fichier « ' . $attachment['filename'] . ' »');
             fire_automations($taskId, $action === 'set_cover_image' ? 'cover_changed' : 'attachment_deleted', 0, $user);
             card_response($taskId, $user);
         case 'toggle_card_label':
@@ -463,6 +513,7 @@ try {
             $had = (bool)$exists->fetchColumn();
             if ($had) $pdo->prepare('DELETE FROM card_labels WHERE task_id = ? AND label_id = ?')->execute([$taskId, $labelId]);
             else $pdo->prepare('INSERT INTO card_labels (task_id, label_id) VALUES (?, ?)')->execute([$taskId, $labelId]);
+            card_event($taskId, ($had ? 'a retiré l’étiquette ' : 'a ajouté l’étiquette ') . label_title($labelId));
             fire_automations($taskId, $had ? 'label_removed' : 'label_added', $labelId, $user);
             card_response($taskId, $user);
         case 'toggle_card_member':
@@ -500,6 +551,7 @@ try {
                 $pdo->prepare('INSERT INTO labels (project_id, name, color, position) VALUES (?, ?, ?, ?)')->execute([$projectId, $name, $color, (int)$position->fetchColumn()]);
                 $labelId = (int)$pdo->lastInsertId();
             }
+            audit('labels', 'project', $projectId);
             json_response(['ok' => true, 'label' => ['id' => $labelId, 'name' => $name, 'color' => $color]]);
         case 'delete_label':
             $projectId = post_int('project_id');
@@ -507,6 +559,7 @@ try {
             $labelId = post_int('label_id');
             $pdo->prepare('DELETE FROM card_labels WHERE label_id IN (SELECT id FROM labels WHERE id = ? AND project_id = ?)')->execute([$labelId, $projectId]);
             $pdo->prepare('DELETE FROM labels WHERE id = ? AND project_id = ?')->execute([$labelId, $projectId]);
+            audit('labels', 'project', $projectId);
             json_response(['ok' => true]);
         case 'add_checklist':
             $taskId = require_task($user);
@@ -522,6 +575,9 @@ try {
             $checklistId = post_int('checklist_id');
             $taskId = checklist_task_id($checklistId);
             if (!task_access($taskId, (int)$user['id'])) throw new RuntimeException('Accès refusé.');
+            $checklistTitle = $pdo->prepare('SELECT title FROM checklists WHERE id = ?');
+            $checklistTitle->execute([$checklistId]);
+            card_event($taskId, 'a supprimé la checklist « ' . $checklistTitle->fetchColumn() . ' »');
             $pdo->prepare('DELETE FROM checklist_items WHERE checklist_id = ?')->execute([$checklistId]);
             $pdo->prepare('DELETE FROM checklists WHERE id = ?')->execute([$checklistId]);
             fire_automations($taskId, 'checklist_deleted', 0, $user);
@@ -535,8 +591,26 @@ try {
             $position = $pdo->prepare('SELECT COALESCE(MAX(position), -1) + 1 FROM checklist_items WHERE checklist_id = ?');
             $position->execute([$checklistId]);
             $pdo->prepare('INSERT INTO checklist_items (checklist_id, text, position) VALUES (?, ?, ?)')->execute([$checklistId, $text, (int)$position->fetchColumn()]);
+            card_event($taskId, 'a ajouté la sous-tâche « ' . text_substr($text, 0, 200) . ' »');
             fire_automations($taskId, 'check_item_added', 0, $user);
             card_response($taskId, $user);
+        case 'update_check_item':
+            $itemId = post_int('item_id');
+            $item = $pdo->prepare('SELECT i.text, i.start_date, i.due_date, i.user_id, k.task_id FROM checklist_items i JOIN checklists k ON k.id = i.checklist_id WHERE i.id = ?');
+            $item->execute([$itemId]);
+            $itemRow = $item->fetch();
+            if (!$itemRow || !task_access((int)$itemRow['task_id'], (int)$user['id'])) throw new RuntimeException('Accès refusé.');
+            $start = isset($_POST['start_date']) ? post_date('start_date') : $itemRow['start_date'];
+            $due = isset($_POST['due_date']) ? post_date('due_date') : $itemRow['due_date'];
+            check_date_order($start, $due);
+            $personId = isset($_POST['user_id']) ? (post_int('user_id') ?: null) : $itemRow['user_id'];
+            if (isset($_POST['user_id']) && $personId !== null && !in_array($personId, array_map(static fn(array $member): int => (int)$member['id'], project_members((int)task_project_id((int)$itemRow['task_id']))), true)) throw new RuntimeException('Ce membre ne fait pas partie du tableau.');
+            $pdo->prepare('UPDATE checklist_items SET start_date = ?, due_date = ?, user_id = ? WHERE id = ?')->execute([$start, $due, $personId, $itemId]);
+            $itemName = ' de la sous-tâche « ' . text_substr($itemRow['text'], 0, 200) . ' »';
+            if ($start !== $itemRow['start_date']) card_event((int)$itemRow['task_id'], date_event('le début' . $itemName, $start));
+            if ($due !== $itemRow['due_date']) card_event((int)$itemRow['task_id'], date_event('l’échéance' . $itemName, $due));
+            if ((int)$personId !== (int)$itemRow['user_id']) card_event((int)$itemRow['task_id'], $personId ? 'a confié à ' . user_name((int)$personId) . ' la sous-tâche « ' . text_substr($itemRow['text'], 0, 200) . ' »' : 'a retiré la personne' . $itemName);
+            card_response((int)$itemRow['task_id'], $user);
         case 'toggle_check_item':
         case 'delete_check_item':
             $itemId = post_int('item_id');
@@ -546,13 +620,15 @@ try {
             if (!$itemRow || !task_access((int)$itemRow['task_id'], (int)$user['id'])) throw new RuntimeException('Accès refusé.');
             if ($action === 'delete_check_item') {
                 $pdo->prepare('DELETE FROM checklist_items WHERE id = ?')->execute([$itemId]);
+                card_event((int)$itemRow['task_id'], 'a supprimé la sous-tâche « ' . text_substr($itemRow['text'], 0, 200) . ' »');
                 fire_automations((int)$itemRow['task_id'], 'check_item_deleted', 0, $user);
             } else {
                 $pdo->prepare('UPDATE checklist_items SET done = ? WHERE id = ?')->execute([(int)$itemRow['done'] ? 0 : 1, $itemId]);
                 if ((int)$itemRow['done']) {
+                    card_event((int)$itemRow['task_id'], 'a rouvert la sous-tâche « ' . text_substr($itemRow['text'], 0, 200) . ' »');
                     fire_automations((int)$itemRow['task_id'], 'check_item_undone', 0, $user);
                 } else {
-                    card_event((int)$itemRow['task_id'], 'a terminé « ' . $itemRow['text'] . ' »');
+                    card_event((int)$itemRow['task_id'], 'a terminé la sous-tâche « ' . text_substr($itemRow['text'], 0, 200) . ' »');
                     fire_automations((int)$itemRow['task_id'], 'check_item_done', 0, $user);
                     if (checklists_all_done((int)$itemRow['task_id'])) fire_automations((int)$itemRow['task_id'], 'checklist_done', 0, $user);
                 }
@@ -584,6 +660,7 @@ try {
             if (!$commentRow || !task_access((int)$commentRow['task_id'], (int)$user['id'])) throw new RuntimeException('Accès refusé.');
             if ((int)$commentRow['user_id'] !== (int)$user['id'] && !user_can($user, 'moderate_comments')) throw new RuntimeException('Vous ne pouvez supprimer que vos propres commentaires.');
             $pdo->prepare('DELETE FROM comments WHERE id = ?')->execute([$commentId]);
+            card_event((int)$commentRow['task_id'], 'a supprimé un commentaire');
             fire_automations((int)$commentRow['task_id'], 'comment_deleted', 0, $user);
             card_response((int)$commentRow['task_id'], $user);
         case 'archive_card':
@@ -612,8 +689,8 @@ try {
             $title = post_string('title', 160) ?: $sourceTask['title'];
             $pdo->beginTransaction();
             try {
-                $pdo->prepare('INSERT INTO tasks (project_id, list_id, title, description, position, priority, due_date, due_done, cover, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-                    ->execute([$sourceTask['project_id'], $sourceTask['list_id'], $title, $sourceTask['description'], 0, $sourceTask['priority'], $sourceTask['due_date'], $sourceTask['due_done'], $sourceTask['cover'], $user['id']]);
+                $pdo->prepare('INSERT INTO tasks (project_id, list_id, title, description, position, priority, start_date, due_date, due_done, cover, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+                    ->execute([$sourceTask['project_id'], $sourceTask['list_id'], $title, $sourceTask['description'], 0, $sourceTask['priority'], $sourceTask['start_date'], $sourceTask['due_date'], $sourceTask['due_done'], $sourceTask['cover'], $user['id']]);
                 $copyId = (int)$pdo->lastInsertId();
                 $pdo->prepare('INSERT INTO card_labels (task_id, label_id) SELECT ?, label_id FROM card_labels WHERE task_id = ?')->execute([$copyId, $taskId]);
                 $pdo->prepare('INSERT INTO card_members (task_id, user_id) SELECT ?, user_id FROM card_members WHERE task_id = ?')->execute([$copyId, $taskId]);
@@ -621,7 +698,7 @@ try {
                 $checklists->execute([$taskId]);
                 foreach ($checklists->fetchAll() as $checklist) {
                     $pdo->prepare('INSERT INTO checklists (task_id, title, position) VALUES (?, ?, ?)')->execute([$copyId, $checklist['title'], $checklist['position']]);
-                    $pdo->prepare('INSERT INTO checklist_items (checklist_id, text, done, position) SELECT ?, text, 0, position FROM checklist_items WHERE checklist_id = ?')->execute([(int)$pdo->lastInsertId(), (int)$checklist['id']]);
+                    $pdo->prepare('INSERT INTO checklist_items (checklist_id, text, done, position, start_date, due_date, user_id) SELECT ?, text, 0, position, start_date, due_date, user_id FROM checklist_items WHERE checklist_id = ?')->execute([(int)$pdo->lastInsertId(), (int)$checklist['id']]);
                 }
                 $position = $pdo->prepare('SELECT COUNT(*) FROM tasks WHERE list_id = ? AND archived = 0 AND id != ? AND (position < ? OR (position = ? AND id <= ?))');
                 $position->execute([$sourceTask['list_id'], $copyId, $sourceTask['position'], $sourceTask['position'], $taskId]);
@@ -705,6 +782,18 @@ try {
             audit('delete', 'workspace', $workspaceId);
             flash('success', 'Espace de travail supprimé.');
             redirect(route_url());
+        case 'color_workspace':
+            $workspaceId = post_int('workspace_id');
+            $owner = $pdo->prepare('SELECT owner_id FROM workspaces WHERE id = ?');
+            $owner->execute([$workspaceId]);
+            $ownerId = $owner->fetchColumn();
+            if ($ownerId === false || ($user['role'] !== 'admin' && (int)$ownerId !== (int)$user['id'])) throw new RuntimeException('Accès refusé.');
+            $color = post_string('color', 20);
+            if (!valid_color($color)) throw new RuntimeException('Cette couleur n’est pas valide.');
+            $pdo->prepare('UPDATE workspaces SET color = ? WHERE id = ?')->execute([strtolower($color), $workspaceId]);
+            audit('update', 'workspace', $workspaceId);
+            flash('success', 'Couleur de l’espace changée.');
+            redirect(route_url());
         case 'create_workspace':
             $name = post_string('name', 100);
             if ($name === '') throw new RuntimeException('Le nom de l’espace est obligatoire.');
@@ -752,6 +841,7 @@ try {
             if (!valid_color($color)) $color = '#0c66e4';
             $pdo->prepare('UPDATE projects SET name = ?, description = ?, color = ? WHERE id = ?')->execute([$name, post_string('description', 500), strtolower($color), $projectId]);
             audit('update', 'project', $projectId);
+            if ($isAjax) json_response(['ok' => true]);
             flash('success', 'Tableau mis à jour.');
             redirect(route_url('', ['project' => $projectId]));
         case 'archive_project':
@@ -786,6 +876,7 @@ try {
             $stmt = $pdo->prepare(db_insert_ignore_sql('project_members', 'project_id, user_id', '(?, ?)'));
             $stmt->execute([$projectId, $memberId]);
             audit('add_member', 'project', $projectId);
+            if ($isAjax) json_response(['ok' => true]);
             flash('success', 'Membre ajouté au projet.');
             redirect(route_url('', ['project' => $projectId]));
         case 'remove_project_member':
@@ -796,19 +887,27 @@ try {
             $pdo->prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?')->execute([$projectId, $memberId]);
             $pdo->prepare('UPDATE tasks SET assignee_id = NULL WHERE project_id = ? AND assignee_id = ?')->execute([$projectId, $memberId]);
             $pdo->prepare('DELETE FROM card_members WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE project_id = ?)')->execute([$memberId, $projectId]);
+            $pdo->prepare('UPDATE checklist_items SET user_id = NULL WHERE user_id = ? AND checklist_id IN (SELECT k.id FROM checklists k JOIN tasks t ON t.id = k.task_id WHERE t.project_id = ?)')->execute([$memberId, $projectId]);
             audit('remove_member', 'project', $projectId);
+            if ($isAjax) json_response(['ok' => true]);
             flash('success', 'Membre retiré du projet.');
             redirect(route_url('', ['project' => $projectId]));
         case 'toggle_theme':
-            $theme = in_array(post_string('theme', 30), AVAILABLE_THEMES, true) ? post_string('theme', 30) : 'light';
-            $cookieOptions = ['expires' => time() + 31536000, 'path' => '/', 'secure' => request_is_https(), 'httponly' => false, 'samesite' => 'Lax'];
-            setcookie('atlas_theme', $theme, $cookieOptions);
-            $_COOKIE['atlas_theme'] = $theme;
-            $_SESSION['atlas_theme'] = $theme;
+            $theme = clean_theme(post_string('theme', 40));
+            $pdo->prepare('UPDATE users SET theme = ? WHERE id = ?')->execute([$theme, $user['id']]);
+            use_theme($theme);
             header('Cache-Control: no-store, max-age=0');
             $returnTo = safe_return_path(post_string('return_to', 2048), route_url());
             if ($returnTo === route_url()) $returnTo = route_url();
             redirect($returnTo);
+        case 'save_theme':
+            $colors = array_map(static fn(string $part): string => post_string('color_' . $part, 7), array_keys(THEME_PARTS));
+            if (array_filter($colors, 'valid_color') !== $colors) throw new RuntimeException('Une de ces couleurs n’est pas valide.');
+            $theme = strtolower(implode('-', array_map(static fn(string $color): string => substr($color, 1), $colors)));
+            $pdo->prepare('UPDATE users SET theme = ?, custom_theme = ? WHERE id = ?')->execute([$theme, $theme, $user['id']]);
+            use_theme($theme);
+            flash('success', 'Votre thème est enregistré et actif.');
+            redirect(route_url('profile', [], 'mon-theme'));
         case 'create_user':
             require_role('admin');
             $name = post_string('name', 100);

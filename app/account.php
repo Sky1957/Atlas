@@ -137,7 +137,7 @@ if (ATLAS_ROUTE === '/login') {
     $offerCode = !$pending && !(defined('DISABLE_2FA') && DISABLE_2FA) && db()->query("SELECT 1 FROM users WHERE login_mode = 'code' AND is_active = 1 LIMIT 1")->fetchColumn();
     if ($error !== '') remember_old(['email' => $email ?? '']);
     $flash = get_flash();
-?><!doctype html><html lang="fr" data-theme="<?= e(current_theme()) ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connexion · Atlas</title><link rel="stylesheet" href="<?= e(asset_url('assets/app.css')) ?>"></head><body class="auth-body"><main class="auth-card compact auth-login"><div class="auth-brand"><span class="brand-mark">A</span><div><b>Atlas</b><small>Espace de pilotage</small></div></div><?php if ($pending): ?><div class="auth-heading"><span class="eyebrow">Connexion par code</span><h1>Entrez votre code</h1><p><?= e($codeHint) ?></p></div><?php else: ?><div class="auth-heading"><span class="eyebrow">Bon retour</span><h1>Connectez-vous à votre espace</h1><p>Retrouvez vos projets, vos équipes et vos priorités au même endroit.</p></div><?php endif; ?><?php if ($flash): ?><div class="flash <?= e($flash['type']) ?>" role="status" aria-live="polite"><span><?= e($flash['message']) ?></span><button type="button" class="flash-close" aria-label="Fermer">×</button></div><?php endif; ?><?php if ($error): ?><div class="flash error" role="alert" aria-live="assertive"><span><?= e($error) ?></span><button type="button" class="flash-close" aria-label="Fermer">×</button></div><?php endif; ?><?php if ($pending): ?><form method="post" class="auth-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><label>Code<input class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" autofocus></label><?php if ($pending['purpose'] === '2fa'): ?><details class="auth-recovery"><summary>Utiliser un code de secours</summary><label>Code de secours<input name="recovery" maxlength="11" autocomplete="off" placeholder="xxxxx-xxxxx"></label></details><?php endif; ?><button class="button primary full" type="submit" name="step" value="verify_code">Se connecter <span>→</span></button><?php if (in_array('email', $methods, true)): ?><button class="button secondary full" type="submit" name="step" value="send_code"><?= $methods === ['email'] ? 'Renvoyer le code' : 'Recevoir un code par e-mail' ?></button><?php endif; ?><button class="link-button" type="submit" name="step" value="cancel">Revenir à la connexion</button></form><?php else: ?><form method="post" class="auth-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><label>Email<input name="email" type="email" required autocomplete="username" autofocus value="<?= old('email') ?>"></label><label>Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><button class="button primary full" type="submit">Se connecter <span>→</span></button><?php if ($offerCode): ?><button class="button secondary full" type="submit" name="step" value="use_code" formnovalidate>Utiliser un code à la place</button><?php endif; ?></form><?php endif; ?><p class="auth-footnote">Accès protégé par session sécurisée et limitation des tentatives.</p><footer class="auth-footer">© <?= date('Y') ?> Atlas · Propulsé par The1957Dev</footer></main><script src="<?= e(asset_url('assets/app.js')) ?>" defer></script></body></html><?php clear_old();
+?><!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="author" type="text/plain" href="<?= e(app_url('humans.txt')) ?>"><title>Connexion · Atlas</title><?= style_links() ?></head><body class="auth-body"><main class="auth-card compact auth-login"><div class="auth-brand"><span class="brand-mark">A</span><div><b>Atlas</b><small>Espace de pilotage</small></div></div><?php if ($pending): ?><div class="auth-heading"><span class="eyebrow">Connexion par code</span><h1>Entrez votre code</h1><p><?= e($codeHint) ?></p></div><?php else: ?><div class="auth-heading"><span class="eyebrow">Bon retour</span><h1>Connectez-vous à votre espace</h1><p>Retrouvez vos projets, vos équipes et vos priorités au même endroit.</p></div><?php endif; ?><?php if ($flash): ?><div class="flash <?= e($flash['type']) ?>" role="status" aria-live="polite"><span><?= e($flash['message']) ?></span><button type="button" class="flash-close" aria-label="Fermer"><?= icon('close') ?></button></div><?php endif; ?><?php if ($error): ?><div class="flash error" role="alert" aria-live="assertive"><span><?= e($error) ?></span><button type="button" class="flash-close" aria-label="Fermer"><?= icon('close') ?></button></div><?php endif; ?><?php if ($pending): ?><form method="post" class="auth-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><label>Code<input class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" autofocus></label><?php if ($pending['purpose'] === '2fa'): ?><details class="auth-recovery"><summary>Utiliser un code de secours</summary><label>Code de secours<input name="recovery" maxlength="11" autocomplete="off" placeholder="xxxxx-xxxxx"></label></details><?php endif; ?><button class="button primary full" type="submit" name="step" value="verify_code">Se connecter <span><?= icon('next') ?></span></button><?php if (in_array('email', $methods, true)): ?><button class="button secondary full" type="submit" name="step" value="send_code"><?= $methods === ['email'] ? 'Renvoyer le code' : 'Recevoir un code par e-mail' ?></button><?php endif; ?><button class="link-button" type="submit" name="step" value="cancel">Revenir à la connexion</button></form><?php else: ?><form method="post" class="auth-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><label>Email<input name="email" type="email" required autocomplete="username" autofocus value="<?= old('email') ?>"></label><label>Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><button class="button primary full" type="submit">Se connecter <span><?= icon('next') ?></span></button><?php if ($offerCode): ?><button class="button secondary full" type="submit" name="step" value="use_code" formnovalidate>Utiliser un code à la place</button><?php endif; ?></form><?php endif; ?><p class="auth-footnote">Accès protégé par session sécurisée et limitation des tentatives.</p><footer class="auth-footer">© <?= date('Y') ?> Atlas · Propulsé par The1957Dev</footer></main><script src="<?= e(asset_url('assets/app.js')) ?>" defer></script></body></html><?php clear_old();
     exit;
 }
 
@@ -145,24 +145,9 @@ if (ATLAS_ROUTE === '/login') {
 $user = require_login();
 $currentTheme = current_theme();
 $initials = initials($user['name']);
-$themeOptions = [
-    ['id' => 'light', 'name' => 'Clair', 'description' => 'Lumineux, façon tableau blanc', 'preview' => 'theme-preview-light'],
-    ['id' => 'dark', 'name' => 'Sombre', 'description' => 'Noir neutre et discret', 'preview' => 'theme-preview-dark'],
-    ['id' => 'midnight', 'name' => 'Minuit', 'description' => 'Bleu nuit élégant', 'preview' => 'theme-preview-midnight'],
-    ['id' => 'graphite', 'name' => 'Graphite', 'description' => 'Gris profond et minimal', 'preview' => 'theme-preview-graphite'],
-    ['id' => 'ember', 'name' => 'Braise', 'description' => 'Sombre avec une touche chaude', 'preview' => 'theme-preview-ember'],
-    ['id' => 'plum', 'name' => 'Prune', 'description' => 'Violet sombre et raffiné', 'preview' => 'theme-preview-plum'],
-    ['id' => 'ocean', 'name' => 'Océan', 'description' => 'Bleu frais et professionnel', 'preview' => 'theme-preview-ocean'],
-    ['id' => 'forest', 'name' => 'Forêt', 'description' => 'Vert naturel et apaisant', 'preview' => 'theme-preview-forest'],
-    ['id' => 'violet', 'name' => 'Violet', 'description' => 'Doux et créatif', 'preview' => 'theme-preview-violet'],
-];
-$currentThemeName = 'Clair';
-foreach ($themeOptions as $option) {
-    if ($option['id'] === $currentTheme) {
-        $currentThemeName = $option['name'];
-        break;
-    }
-}
+$customTheme = (string)($user['custom_theme'] ?? '');
+$currentThemeName = THEMES[$currentTheme]['name'] ?? 'Mon thème';
+$ownColors = explode('-', $customTheme !== '' ? $customTheme : theme_colors($currentTheme));
 
 layout_start('Mon profil', $user, 'profile');
 ?>
@@ -173,26 +158,26 @@ layout_start('Mon profil', $user, 'profile');
 
 <section class="profile-banner">
     <div class="profile-banner-main">
-        <div class="profile-large-avatar avatar-green"><?= e($initials) ?></div>
+        <div class="profile-large-avatar"><?= e($initials) ?></div>
         <div class="profile-identity"><span class="eyebrow">Identité active</span><h2><?= e($user['name']) ?></h2><p><?= e($user['email']) ?></p><div class="profile-identity-meta"><span class="status-badge priority-low"><?= e(ucfirst($user['role'])) ?></span><span><i class="profile-status-dot"></i>Compte actif</span></div></div>
     </div>
-    <div class="profile-banner-side"><span class="profile-banner-label">Thème actuel</span><strong><?= e($currentThemeName) ?></strong><a href="#themes">Personnaliser →</a></div>
+    <div class="profile-banner-side"><span class="profile-banner-label">Thème actuel</span><strong><?= e($currentThemeName) ?></strong><a href="#mon-theme">Personnaliser <?= icon('next') ?></a></div>
 </section>
 
 <div class="profile-dashboard">
     <section class="panel profile-card profile-info-card">
-        <div class="profile-card-heading"><div class="profile-card-icon profile-icon-green">◎</div><div><span class="eyebrow">Identité</span><h2>Informations personnelles</h2><p>Ces informations apparaissent dans vos projets et activités.</p></div></div>
+        <div class="profile-card-heading"><div class="profile-card-icon profile-icon-green"><?= icon('person') ?></div><div><span class="eyebrow">Identité</span><h2>Informations personnelles</h2><p>Ces informations apparaissent dans vos projets et activités.</p></div></div>
         <form class="profile-form" method="post" action="<?= e(route_url('action')) ?>">
             <input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="update_profile">
             <label>Nom complet<input name="name" required maxlength="100" value="<?= e($user['name']) ?>" autocomplete="name"></label>
             <label>Adresse email<input name="email" type="email" required maxlength="190" value="<?= e($user['email']) ?>" autocomplete="email"></label>
-            <button class="button primary" type="submit">Enregistrer les informations <span>→</span></button>
+            <button class="button primary" type="submit">Enregistrer les informations <span><?= icon('next') ?></span></button>
         </form>
     </section>
 
     <section class="panel profile-card profile-security-card">
-        <div class="profile-card-heading"><div class="profile-card-icon profile-icon-purple">◆</div><div><span class="eyebrow">Protection</span><h2>Sécurité du compte</h2><p>Utilisez un mot de passe unique d’au moins 12 caractères.</p></div></div>
-        <div class="security-status"><span class="security-check">✓</span><div><strong>Compte protégé</strong><small>Session sécurisée et protection CSRF actives.</small></div></div>
+        <div class="profile-card-heading"><div class="profile-card-icon profile-icon-purple"><?= icon('shield') ?></div><div><span class="eyebrow">Protection</span><h2>Sécurité du compte</h2><p>Utilisez un mot de passe unique d’au moins 12 caractères.</p></div></div>
+        <div class="security-status"><span class="security-check"><?= icon('check') ?></span><div><strong>Compte protégé</strong><small>Session sécurisée et protection CSRF actives.</small></div></div>
         <form class="profile-form" method="post" action="<?= e(route_url('action')) ?>">
             <input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="change_password">
             <label>Mot de passe actuel<input name="current_password" type="password" required autocomplete="current-password"></label>
@@ -216,7 +201,7 @@ $recoveryLeft = count(json_decode((string)$account['recovery_codes'], true) ?: [
 $secureForm = static fn(string $action): string => '<form method="post" class="profile-form" action="' . e(route_url('action')) . '"><input type="hidden" name="_csrf" value="' . e(csrf_token()) . '"><input type="hidden" name="action" value="' . $action . '">';
 ?>
 <section class="panel profile-card login-card" id="connexion">
-    <div class="profile-card-heading"><div class="profile-card-icon">⚿</div><div><span class="eyebrow">Connexion</span><h2>Codes et A2F</h2><p>Actuellement : <b><?= e(lcfirst(LOGIN_MODES[$mode]['label'])) ?></b>.</p></div></div>
+    <div class="profile-card-heading"><div class="profile-card-icon"><?= icon('key') ?></div><div><span class="eyebrow">Connexion</span><h2>Codes et A2F</h2><p>Actuellement : <b><?= e(lcfirst(LOGIN_MODES[$mode]['label'])) ?></b>.</p></div></div>
     <?php if ($newCodes): ?><div class="recovery-codes"><b>Vos codes de secours</b><p>Gardez-les ailleurs que sur ce téléphone. Chacun marche une fois si vous n’avez plus vos codes. Ils ne seront plus affichés.</p><ul><?php foreach ($newCodes as $code): ?><li><code><?= e($code) ?></code></li><?php endforeach; ?></ul></div><?php endif; ?>
     <?php if (!security_unlocked()): ?>
     <?= $secureForm('unlock_security') ?><label>Mot de passe actuel<input name="current_password" type="password" required autocomplete="current-password"></label><button class="button secondary" type="submit">Modifier la connexion</button></form>
@@ -244,7 +229,14 @@ $secureForm = static fn(string $action): string => '<form method="post" class="p
 
 <section class="panel profile-themes profile-themes-card" id="themes">
     <div class="profile-themes-heading"><div><span class="eyebrow">Personnalisation</span><h2>Choisissez votre ambiance</h2><p>Votre thème est sauvegardé et reste actif sur toutes les pages.</p></div><div class="profile-theme-current"><span>Thème actif</span><strong><?= e($currentThemeName) ?></strong></div></div>
-    <div class="theme-grid"><?php foreach ($themeOptions as $option): ?><form method="post" action="<?= e(route_url('action')) ?>" class="theme-card-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="toggle_theme"><input type="hidden" name="theme" value="<?= e($option['id']) ?>"><input type="hidden" name="return_to" value="<?= e(route_url('profile')) ?>"><button class="theme-card <?= $currentTheme === $option['id'] ? 'selected' : '' ?>" type="submit" data-theme-choice="<?= e($option['id']) ?>"><span class="theme-preview <?= e($option['preview']) ?>"><i></i><i></i><i></i></span><span class="theme-card-copy"><strong><?= e($option['name']) ?></strong><small><?= e($option['description']) ?></small></span><?php if ($currentTheme === $option['id']): ?><span class="theme-check" aria-label="Thème actif">✓</span><?php endif; ?></button></form><?php endforeach; ?></div>
+    <div class="theme-grid"><?php foreach (THEMES + ($customTheme !== '' ? [$customTheme => ['name' => 'Mon thème', 'description' => 'Vos propres couleurs', 'colors' => $customTheme]] : []) as $themeId => $option): ?><form method="post" action="<?= e(route_url('action')) ?>" class="theme-card-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="toggle_theme"><input type="hidden" name="theme" value="<?= e($themeId) ?>"><input type="hidden" name="return_to" value="<?= e(route_url('profile', [], 'themes')) ?>"><button class="theme-card <?= $currentTheme === $themeId ? 'selected' : '' ?>" type="submit"><?= theme_preview($option['colors']) ?><span class="theme-card-copy"><strong><?= e($option['name']) ?></strong><small><?= e($option['description']) ?></small></span><?php if ($currentTheme === $themeId): ?><span class="theme-check" aria-label="Thème actif"><?= icon('check') ?></span><?php endif; ?></button></form><?php endforeach; ?></div>
+    <form method="post" action="<?= e(route_url('action')) ?>" class="theme-own" id="mon-theme" data-theme-editor>
+            <h3>Créer mon thème</h3><p>Choisissez cinq couleurs : toute la page change pendant que vous réglez. Atlas adapte les textes pour qu’ils restent lisibles. Si le fond est clair et les cartes sombres, ou l’inverse, le fond se rapproche des cartes.</p>
+            <input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="save_theme">
+            <label class="theme-start">Partir d’un thème<select data-theme-start><option value="">Choisir…</option><?php foreach (THEMES as $option): ?><option value="<?= e($option['colors']) ?>"><?= e($option['name']) ?></option><?php endforeach; ?></select></label>
+            <div class="theme-parts"><?php foreach (array_keys(THEME_PARTS) as $index => $part): ?><label class="theme-part"><input type="color" name="color_<?= e($part) ?>" value="#<?= e($ownColors[$index]) ?>"><span><b><?= e(THEME_PARTS[$part]) ?></b><code>#<?= e($ownColors[$index]) ?></code></span></label><?php endforeach; ?></div>
+            <div class="theme-own-actions"><button class="button primary" type="submit">Enregistrer et utiliser</button><button class="button secondary" type="button" data-theme-cancel>Annuler</button></div>
+    </form>
 </section>
 <?php
 $activityStmt = db()->prepare("SELECT * FROM (SELECT e.text, e.created_at, t.id AS task_id, t.title, t.project_id, 'event' AS kind FROM card_events e JOIN tasks t ON t.id = e.task_id WHERE e.user_id = ? UNION ALL SELECT c.body AS text, c.created_at, t.id AS task_id, t.title, t.project_id, 'comment' AS kind FROM comments c JOIN tasks t ON t.id = c.task_id WHERE c.user_id = ?) a ORDER BY created_at DESC LIMIT 30");
@@ -252,7 +244,7 @@ $activityStmt->execute([$user['id'], $user['id']]);
 $activity = array_values(array_filter($activityStmt->fetchAll(), static fn(array $row): bool => (bool)project_access((int)$row['project_id'], (int)$user['id'])));
 ?>
 <section class="panel profile-activity" id="activite">
-    <div class="profile-card-heading"><div class="profile-card-icon">≡</div><div><span class="eyebrow">Historique</span><h2>Activité</h2><p>Vos 30 dernières actions sur les cartes.</p></div></div>
+    <div class="profile-card-heading"><div class="profile-card-icon"><?= icon('activity') ?></div><div><span class="eyebrow">Historique</span><h2>Activité</h2><p>Vos 30 dernières actions sur les cartes.</p></div></div>
     <?php if (!$activity): ?><p class="muted-block">Aucune activité pour l’instant.</p><?php endif; ?>
     <ul class="activity-list"><?php foreach ($activity as $row): ?><li><span class="avatar avatar-sm"><?= e(initials($user['name'])) ?></span><div><p><b><?= e($user['name']) ?></b> <?= $row['kind'] === 'comment' ? 'a commenté' : e($row['text']) ?> sur <a href="<?= e(route_url('', ['project' => (int)$row['project_id']], 'card-' . (int)$row['task_id'])) ?>"><?= e($row['title']) ?></a></p><?php if ($row['kind'] === 'comment'): ?><blockquote><?= e(text_substr($row['text'], 0, 240)) ?></blockquote><?php endif; ?><small><?= e(format_datetime($row['created_at'])) ?></small></div></li><?php endforeach; ?></ul>
 </section>

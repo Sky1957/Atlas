@@ -10,13 +10,13 @@ $user = require_role('admin');
 $pdo = db();
 
 $sections = [
-    'overview' => ['label' => 'Vue d’ensemble', 'icon' => '⌂'],
-    'users' => ['label' => 'Utilisateurs', 'icon' => '♙'],
-    'projects' => ['label' => 'Tableaux', 'icon' => '▦'],
-    'security' => ['label' => 'Sécurité', 'icon' => '✓'],
-    'mail' => ['label' => 'E-mails', 'icon' => '✉'],
-    'discord' => ['label' => 'Discord', 'icon' => '☍'],
-    'updates' => ['label' => 'Mises à jour', 'icon' => '⇪'],
+    'overview' => ['label' => 'Vue d’ensemble', 'icon' => 'home'],
+    'users' => ['label' => 'Utilisateurs', 'icon' => 'person'],
+    'projects' => ['label' => 'Tableaux', 'icon' => 'board'],
+    'security' => ['label' => 'Sécurité', 'icon' => 'shield'],
+    'mail' => ['label' => 'E-mails', 'icon' => 'mail'],
+    'discord' => ['label' => 'Discord', 'icon' => 'channel'],
+    'updates' => ['label' => 'Mises à jour', 'icon' => 'update'],
 ];
 $requestedSection = $_GET['section'] ?? 'overview';
 $activeSection = is_string($requestedSection) && isset($sections[$requestedSection]) ? $requestedSection : 'overview';
@@ -59,7 +59,7 @@ foreach ([['tasks', 'cards'], ['comments', 'comments']] as [$table, $key]) {
 $maxDay = max(1, ...array_map(static fn(array $d): int => $d['cards'] + $d['comments'], array_values($days)));
 $weekdays = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
 $roleNames = ['admin' => 'Administrateur', 'manager' => 'Manager', 'member' => 'Membre'];
-$auditNames = ['login' => 'Connexion', 'logout' => 'Déconnexion', 'create' => 'Création', 'update' => 'Modification', 'delete' => 'Suppression', 'move' => 'Déplacement', 'comment' => 'Commentaire', 'automation' => 'Automatisation', 'create_user' => 'Création d’un compte', 'toggle_user' => 'Compte activé / désactivé', 'toggle_active' => 'Compte activé / désactivé', 'change_role' => 'Changement de rôle', 'change_permissions' => 'Rôle et permissions modifiés', 'update_user' => 'Compte modifié', 'delete_user' => 'Compte supprimé', 'reset_password' => 'Mot de passe réinitialisé', 'update_profile' => 'Profil modifié', 'change_password' => 'Mot de passe changé', 'add_member' => 'Membre ajouté', 'remove_member' => 'Membre retiré', 'install_update' => 'Mise à jour d’Atlas', 'save_discord' => 'Discord relié', 'disconnect_discord' => 'Discord déconnecté', 'save_mail' => 'Envoi d’e-mails réglé', 'disconnect_mail' => 'Envoi d’e-mails arrêté', 'change_login_mode' => 'Connexion ou A2F modifiée', 'reset_twofa' => 'A2F désactivée par un administrateur'];
+$auditNames = ['login' => 'Connexion', 'logout' => 'Déconnexion', 'create' => 'Création', 'update' => 'Modification', 'delete' => 'Suppression', 'move' => 'Déplacement', 'comment' => 'Commentaire', 'automation' => 'Automatisation', 'labels' => 'Étiquettes', 'create_user' => 'Création d’un compte', 'toggle_user' => 'Compte activé / désactivé', 'toggle_active' => 'Compte activé / désactivé', 'change_role' => 'Changement de rôle', 'change_permissions' => 'Rôle et permissions modifiés', 'update_user' => 'Compte modifié', 'delete_user' => 'Compte supprimé', 'reset_password' => 'Mot de passe réinitialisé', 'update_profile' => 'Profil modifié', 'change_password' => 'Mot de passe changé', 'add_member' => 'Membre ajouté', 'remove_member' => 'Membre retiré', 'install_update' => 'Mise à jour d’Atlas', 'save_discord' => 'Discord relié', 'disconnect_discord' => 'Discord déconnecté', 'save_mail' => 'Envoi d’e-mails réglé', 'disconnect_mail' => 'Envoi d’e-mails arrêté', 'change_login_mode' => 'Connexion ou A2F modifiée', 'reset_twofa' => 'A2F désactivée par un administrateur'];
 $account = null;
 if ($activeSection === 'users' && isset($_GET['user'])) {
     foreach ($users as $item) if ((int)$item['id'] === (int)$_GET['user']) $account = $item;
@@ -91,12 +91,12 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
 ?>
 <div class="adm">
     <header class="adm-hero">
-        <div class="adm-hero-text"><span class="adm-kicker">Panel admin</span><h1>Bonjour <?= e($firstName) ?> 👋</h1><p>Tout ce qui se passe sur <?= e(APP_NAME) ?>, au même endroit.</p></div>
-        <div class="adm-hero-meta"><span class="adm-pill adm-pill-ok">● En ligne</span><span class="adm-pill"><?= e(db_driver() === 'mysql' ? 'MySQL' : 'SQLite') ?></span><span class="adm-pill">PHP <?= e(PHP_VERSION) ?></span><span class="adm-pill">v<?= e(APP_VERSION) ?></span></div>
+        <div class="adm-hero-text"><span class="adm-kicker">Panel admin</span><h1>Bonjour <?= e($firstName) ?> <?= icon('spark') ?></h1><p>Tout ce qui se passe sur <?= e(APP_NAME) ?>, au même endroit.</p></div>
+        <div class="adm-hero-meta"><span class="adm-pill adm-pill-ok"><?= icon('dot') ?> En ligne</span><span class="adm-pill"><?= e(db_driver() === 'mysql' ? 'MySQL' : 'SQLite') ?></span><span class="adm-pill">PHP <?= e(PHP_VERSION) ?></span><span class="adm-pill">v<?= e(APP_VERSION) ?></span></div>
     </header>
 
     <nav class="adm-tabs" aria-label="Sections de l’administration">
-        <?php foreach ($sections as $key => $section): ?><a class="adm-tab <?= $activeSection === $key ? 'is-active' : '' ?>" href="<?= e($sectionUrl($key)) ?>" <?= $activeSection === $key ? 'aria-current="page"' : '' ?>><span aria-hidden="true"><?= e($section['icon']) ?></span><?= e($section['label']) ?><?php if ($key === 'updates' && $update['available']): ?><b class="adm-badge" aria-label="1 mise à jour disponible">1</b><?php endif; ?></a><?php endforeach; ?>
+        <?php foreach ($sections as $key => $section): ?><a class="adm-tab <?= $activeSection === $key ? 'is-active' : '' ?>" href="<?= e($sectionUrl($key)) ?>" <?= $activeSection === $key ? 'aria-current="page"' : '' ?>><span aria-hidden="true"><?= icon($section['icon']) ?></span><?= e($section['label']) ?><?php if ($key === 'updates' && $update['available']): ?><b class="adm-badge" aria-label="1 mise à jour disponible">1</b><?php endif; ?></a><?php endforeach; ?>
     </nav>
 
     <?php /* Avec les règles fournies, Nginx envoie /admin à router.php. S'il passe par index.php, elles manquent et data/ est public. */
@@ -104,10 +104,10 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
 
     <?php if ($activeSection === 'overview'): ?>
         <section class="adm-kpis">
-            <article class="adm-kpi kpi-blue"><span class="adm-kpi-icon">♙</span><div><small>Utilisateurs</small><strong><?= $stats['users'] ?></strong><span><?= $stats['active_users'] ?> actifs</span></div></article>
-            <article class="adm-kpi kpi-purple"><span class="adm-kpi-icon">▦</span><div><small>Tableaux</small><strong><?= $stats['projects'] ?></strong><span><?= $stats['tasks'] ?> cartes</span></div></article>
-            <article class="adm-kpi kpi-green"><span class="adm-kpi-icon">✓</span><div><small>Cartes terminées</small><strong><?= $donePercent ?> %</strong><span><?= $stats['done'] ?> sur <?= $stats['tasks'] ?></span></div></article>
-            <article class="adm-kpi <?= $stats['overdue'] ? 'kpi-red' : 'kpi-orange' ?>"><span class="adm-kpi-icon">◷</span><div><small>En retard</small><strong><?= $stats['overdue'] ?></strong><span>échéance dépassée</span></div></article>
+            <article class="adm-kpi kpi-blue"><span class="adm-kpi-icon"><?= icon('person') ?></span><div><small>Utilisateurs</small><strong><?= $stats['users'] ?></strong><span><?= $stats['active_users'] ?> actifs</span></div></article>
+            <article class="adm-kpi kpi-purple"><span class="adm-kpi-icon"><?= icon('board') ?></span><div><small>Tableaux</small><strong><?= $stats['projects'] ?></strong><span><?= $stats['tasks'] ?> cartes</span></div></article>
+            <article class="adm-kpi kpi-green"><span class="adm-kpi-icon"><?= icon('check') ?></span><div><small>Cartes terminées</small><strong><?= $donePercent ?> %</strong><span><?= $stats['done'] ?> sur <?= $stats['tasks'] ?></span></div></article>
+            <article class="adm-kpi <?= $stats['overdue'] ? 'kpi-red' : 'kpi-orange' ?>"><span class="adm-kpi-icon"><?= icon('clock') ?></span><div><small>En retard</small><strong><?= $stats['overdue'] ?></strong><span>échéance dépassée</span></div></article>
         </section>
         <div class="adm-grid">
             <article class="adm-card adm-span-2">
@@ -132,17 +132,17 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
                 </ul>
             </article>
             <article class="adm-card">
-                <div class="adm-card-head"><div><h2>Derniers inscrits</h2></div><a class="adm-link" href="<?= e($sectionUrl('users')) ?>">Tout voir →</a></div>
+                <div class="adm-card-head"><div><h2>Derniers inscrits</h2></div><a class="adm-link" href="<?= e($sectionUrl('users')) ?>">Tout voir <?= icon('next') ?></a></div>
                 <ul class="adm-people"><?php foreach (array_slice($users, 0, 5) as $item): ?><li><span class="avatar avatar-sm"><?= e(initials($item['name'])) ?></span><span><b><?= e($item['name']) ?></b><small><?= e($roleNames[$item['role']] ?? $item['role']) ?> · <?= e(format_datetime($item['created_at'])) ?></small></span></li><?php endforeach; ?></ul>
             </article>
             <article class="adm-card adm-span-2">
-                <div class="adm-card-head"><div><h2>Dernières actions</h2></div><a class="adm-link" href="<?= e($sectionUrl('security')) ?>">Journal complet →</a></div>
+                <div class="adm-card-head"><div><h2>Dernières actions</h2></div><a class="adm-link" href="<?= e($sectionUrl('security')) ?>">Journal complet <?= icon('next') ?></a></div>
                 <ul class="adm-timeline"><?php foreach (array_slice($auditLogs, 0, 6) as $log): ?><li><span class="avatar avatar-xs"><?= e(initials($log['name'] ?: 'Système')) ?></span><span><b><?= e($log['name'] ?: 'Système') ?></b> · <?= e($auditNames[$log['action']] ?? $log['action']) ?></span><small><?= e(format_datetime($log['created_at'])) ?></small></li><?php endforeach; ?><?php if (!$auditLogs): ?><li class="muted-block">Rien pour l’instant.</li><?php endif; ?></ul>
             </article>
         </div>
 
     <?php elseif ($activeSection === 'users' && $account): $isMe = (int)$account['id'] === (int)$user['id']; $accountId = (int)$account['id']; $isOn = (int)$account['is_active'] === 1; ?>
-        <a class="adm-link adm-back" href="<?= e($sectionUrl('users')) ?>">← Tous les comptes</a>
+        <a class="adm-link adm-back" href="<?= e($sectionUrl('users')) ?>"><?= icon('back') ?> Tous les comptes</a>
         <article class="adm-card adm-account-head"><span class="avatar avatar-lg"><?= e(initials($account['name'])) ?></span><div><h2><?= e($account['name']) ?><?= $isMe ? ' <em class="adm-you">vous</em>' : '' ?></h2><p class="adm-muted"><?= e($account['email']) ?> · inscrit le <?= e(format_datetime($account['created_at'])) ?> · dernière connexion : <?= $account['last_login_at'] ? e(format_datetime($account['last_login_at'])) : 'jamais' ?></p></div><span class="adm-status <?= $isOn ? 'is-on' : 'is-off' ?>"><?= $isOn ? 'Actif' : 'Désactivé' ?></span></article>
         <div class="adm-grid adm-grid-account">
             <article class="adm-card">
@@ -193,7 +193,7 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
 
     <?php elseif ($activeSection === 'users'): ?>
         <article class="adm-card adm-table-card">
-            <div class="adm-card-head"><div><h2>Comptes</h2><p><?= $stats['users'] ?> comptes, <?= $stats['active_users'] ?> actifs.</p></div><label class="adm-search"><span aria-hidden="true">⌕</span><input type="search" placeholder="Filtrer les comptes…" data-adm-filter="users" aria-label="Filtrer les comptes"></label></div>
+            <div class="adm-card-head"><div><h2>Comptes</h2><p><?= $stats['users'] ?> comptes, <?= $stats['active_users'] ?> actifs.</p></div><label class="adm-search"><span aria-hidden="true"><?= icon('search') ?></span><input type="search" placeholder="Filtrer les comptes…" data-adm-filter="users" aria-label="Filtrer les comptes"></label></div>
             <div class="adm-table" data-adm-rows="users">
                 <div class="adm-row adm-row-head"><span>Utilisateur</span><span>Rôle</span><span>Statut</span><span>Dernière connexion</span><span></span></div>
                 <?php foreach ($users as $item): $isMe = (int)$item['id'] === (int)$user['id']; ?>
@@ -208,7 +208,7 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
             </div>
         </article>
         <article class="adm-card" id="add-user">
-            <div class="adm-card-head"><div><h2>＋ Nouveau compte</h2><p>Ajouté à l’espace de travail actif.</p></div></div>
+            <div class="adm-card-head"><div><h2><?= icon('plus') ?> Nouveau compte</h2><p>Ajouté à l’espace de travail actif.</p></div></div>
             <form class="admin-form" method="post" action="<?= $actionUrl ?>"><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="create_user">
                 <div class="adm-create-fields">
                     <label>Nom complet<input name="name" required minlength="2" maxlength="100" value="<?= old('name') ?>" autocomplete="off"></label>
@@ -221,10 +221,10 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
         </article>
 
     <?php elseif ($activeSection === 'projects'): ?>
-        <div class="adm-card-head adm-section-head"><div><h2>Tous les tableaux</h2><p><?= $stats['projects'] ?> tableaux, tous espaces confondus.</p></div><label class="adm-search"><span aria-hidden="true">⌕</span><input type="search" placeholder="Filtrer les tableaux…" data-adm-filter="projects" aria-label="Filtrer les tableaux"></label></div>
+        <div class="adm-card-head adm-section-head"><div><h2>Tous les tableaux</h2><p><?= $stats['projects'] ?> tableaux, tous espaces confondus.</p></div><label class="adm-search"><span aria-hidden="true"><?= icon('search') ?></span><input type="search" placeholder="Filtrer les tableaux…" data-adm-filter="projects" aria-label="Filtrer les tableaux"></label></div>
         <div class="adm-boards" data-adm-rows="projects">
             <?php foreach ($projects as $project): $percent = (int)$project['task_count'] ? (int)round((int)$project['done_count'] * 100 / (int)$project['task_count']) : 0; $paused = $project['status'] !== 'active'; ?>
-            <article class="adm-board <?= e(color_class($project['color'] ?? null, 'tile-c-')) ?> <?= $paused ? 'is-paused' : '' ?>" data-adm-row>
+            <article class="adm-board<?= $paused ? ' is-paused' : '' ?>"<?= color_style('tile', $project['color'] ?? null) ?> data-adm-row>
                 <a class="adm-board-top" href="<?= e(route_url('', ['project' => (int)$project['id']])) ?>"><b><?= e($project['name']) ?></b><small><?= e($project['workspace_name'] ?? 'Sans espace') ?><?= $paused ? ' · en pause' : '' ?></small></a>
                 <div class="adm-board-body">
                     <div class="adm-board-stats"><span><b><?= (int)$project['task_count'] ?></b> cartes</span><span><b><?= (int)$project['member_count'] ?></b> membres</span><span><b><?= $percent ?> %</b> terminées</span></div>
@@ -270,13 +270,13 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
             <article class="adm-card">
                 <div class="adm-card-head"><div><h2>Maintenance</h2><p>Entretien de la base de données.</p></div></div>
                 <div class="adm-maint">
-                    <form method="post" action="<?= $actionUrl ?>"><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="maintenance_vacuum"><button class="adm-maint-btn" type="submit"><span>⚙</span><b>Optimiser la base</b><small>Compacte et accélère la base</small></button></form>
-                    <form method="post" action="<?= $actionUrl ?>"><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="maintenance_cleanup"><button class="adm-maint-btn" type="submit"><span>🧹</span><b>Nettoyer les tentatives</b><small>Efface les anciens essais de connexion</small></button></form>
-                    <form method="post" action="<?= $actionUrl ?>"><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="export_audit"><button class="adm-maint-btn" type="submit"><span>⇩</span><b>Exporter le journal</b><small>Fichier CSV : actions, comptes, IP, dates</small></button></form>
+                    <form method="post" action="<?= $actionUrl ?>"><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="maintenance_vacuum"><button class="adm-maint-btn" type="submit"><span><?= icon('settings') ?></span><b>Optimiser la base</b><small>Compacte et accélère la base</small></button></form>
+                    <form method="post" action="<?= $actionUrl ?>"><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="maintenance_cleanup"><button class="adm-maint-btn" type="submit"><span><?= icon('broom') ?></span><b>Nettoyer les tentatives</b><small>Efface les anciens essais de connexion</small></button></form>
+                    <form method="post" action="<?= $actionUrl ?>"><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="export_audit"><button class="adm-maint-btn" type="submit"><span><?= icon('download') ?></span><b>Exporter le journal</b><small>Fichier CSV : actions, comptes, IP, dates</small></button></form>
                 </div>
             </article>
             <article class="adm-card adm-span-2">
-                <div class="adm-card-head"><div><h2>Journal d’audit</h2><p>Les 40 dernières actions.</p></div><label class="adm-search"><span aria-hidden="true">⌕</span><input type="search" placeholder="Filtrer…" data-adm-filter="audit" aria-label="Filtrer le journal"></label></div>
+                <div class="adm-card-head"><div><h2>Journal d’audit</h2><p>Les 40 dernières actions.</p></div><label class="adm-search"><span aria-hidden="true"><?= icon('search') ?></span><input type="search" placeholder="Filtrer…" data-adm-filter="audit" aria-label="Filtrer le journal"></label></div>
                 <ul class="adm-timeline" data-adm-rows="audit"><?php foreach ($auditLogs as $log): ?><li data-adm-row><span class="avatar avatar-xs"><?= e(initials($log['name'] ?: 'Système')) ?></span><span><b><?= e($log['name'] ?: 'Système') ?></b> · <?= e($auditNames[$log['action']] ?? $log['action']) ?> <span class="adm-muted"><?= e($log['entity_type']) ?> #<?= e((string)$log['entity_id']) ?></span></span><small><?= e(format_datetime($log['created_at'])) ?></small></li><?php endforeach; ?></ul>
             </article>
         </div>

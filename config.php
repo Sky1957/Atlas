@@ -5,11 +5,11 @@ const APP_NAME = 'Atlas';
 const APP_ENV = 'production';
 
 // À augmenter à chaque release : le tag GitHub doit porter le même numéro (v1.0.0 -> v1.1.0).
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.8.0';
 // Dépôt GitHub des mises à jour, au format « proprietaire/depot ».
 const ATLAS_REPO = 'Sky1957/Atlas';
 // Fichiers des versions précédentes devenus inutiles : déplacés dans la sauvegarde s'ils sont encore là.
-const OBSOLETE_FILES = ['action.php', 'admin.php', 'attachment.php', 'auth.php', 'discord.php', 'install.php', 'login.php', 'logout.php', 'profile.php', 'whiteboard.php', 'lancer.bat', 'reset.bat'];
+const OBSOLETE_FILES = ['action.php', 'admin.php', 'attachment.php', 'auth.php', 'discord.php', 'help.php', 'install.php', 'login.php', 'logout.php', 'profile.php', 'whiteboard.php', 'lancer.bat', 'reset.bat', 'robot.txt', 'humain.txt', 'huamin.txt'];
 
 // Réglages propres à ce serveur (DB_PATH, GITHUB_TOKEN) : ce fichier n'est jamais remplacé par une mise à jour.
 const LOCAL_CONFIG_PATH = __DIR__ . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'local.php';
@@ -92,7 +92,6 @@ defined('DB_PATH') || define('DB_PATH', DB_PATH_DEFAULT);
 const SESSION_NAME = 'atlas_session';
 const SESSION_IDLE_SECONDS = 1800;
 const SESSION_ABSOLUTE_SECONDS = 28800;
-const AVAILABLE_THEMES = ['dark', 'midnight', 'graphite', 'ember', 'plum', 'light', 'ocean', 'forest', 'violet'];
 
 // L'en-tête du proxy sert seulement à durcir les cookies : le falsifier n'apporte rien.
 function request_is_https(): bool
@@ -132,10 +131,43 @@ if (!headers_sent()) {
     header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'");
 }
 
+require_once __DIR__ . '/app/theme.php';
+
+// Le thème actif : une clé de THEMES, ou les cinq couleurs d'un thème personnel.
+// Il est gardé avec le compte (functions.php) et dans un cookie, lu aussi sur la page de connexion.
 function current_theme(): string
 {
-    $theme = (string)($_SESSION['atlas_theme'] ?? $_COOKIE['atlas_theme'] ?? 'light');
-    return in_array($theme, AVAILABLE_THEMES, true) ? $theme : 'light';
+    $theme = $_SESSION['atlas_theme'] ?? $_COOKIE['atlas_theme'] ?? '';
+    return clean_theme(is_string($theme) ? $theme : '');
+}
+
+function clean_theme(string $theme): string
+{
+    $theme = THEME_ALIASES[$theme] ?? $theme;
+    return isset(THEMES[$theme]) || valid_theme_colors($theme) ? $theme : 'papier';
+}
+
+function theme_colors(string $theme): string
+{
+    return THEMES[$theme]['colors'] ?? $theme;
+}
+
+function use_theme(string $theme): void
+{
+    $_SESSION['atlas_theme'] = $theme;
+    setcookie('atlas_theme', $theme, ['expires' => time() + 31536000, 'path' => '/', 'secure' => request_is_https(), 'httponly' => true, 'samesite' => 'Lax']);
+}
+
+// Feuilles de style de toutes les pages. Celle du thème passe par l'accueil : aucune règle de serveur à ajouter.
+function style_links(): string
+{
+    $colors = theme_colors(current_theme());
+    return '<meta name="theme-color" content="#' . substr($colors, 14, 6) . '"><link rel="stylesheet" href="' . e(asset_url('assets/app.css')) . '"><link rel="stylesheet" data-theme-link href="' . e(theme_url($colors)) . '">';
+}
+
+function theme_url(string $colors): string
+{
+    return route_url('', ['v' => (int)@filemtime(__DIR__ . '/app/theme.php'), 'theme' => $colors]);
 }
 
 function app_base_url(): string
@@ -159,7 +191,7 @@ function asset_url(string $path): string
 
 function route_url(string $route = '', array $query = [], string $fragment = ''): string
 {
-    $cleanRoutes = ['projects', 'profile', 'admin', 'help', 'login', 'logout', 'install', 'action', 'attachment', 'whiteboard'];
+    $cleanRoutes = ['projects', 'profile', 'admin', 'login', 'logout', 'install', 'action', 'attachment', 'whiteboard'];
     $url = $route !== '' && in_array($route, $cleanRoutes, true) ? app_url($route) : app_url('');
     if ($query) $url .= '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
     if ($fragment !== '') $url .= '#' . ltrim($fragment, '#');
@@ -176,7 +208,7 @@ function safe_return_path(string $path, string $fallback): string
     if ($base !== '' && ($requestPath !== $base && !str_starts_with($requestPath, $base . '/'))) return $fallback;
     $relative = $base === '' ? $requestPath : (substr($requestPath, strlen($base)) ?: '/');
     $relative = rtrim($relative, '/') ?: '/';
-    if (!in_array($relative, ['/', '/projects', '/profile', '/admin', '/help', '/index.php'], true)) return $fallback;
+    if (!in_array($relative, ['/', '/projects', '/profile', '/admin', '/index.php'], true)) return $fallback;
     $result = $requestPath;
     if (!empty($parts['query'])) $result .= '?' . $parts['query'];
     if (!empty($parts['fragment'])) $result .= '#' . $parts['fragment'];
@@ -368,6 +400,13 @@ function display_color(?string $color, string $fallback = '#5c9973'): string
 {
     $value = color_value($color, $fallback);
     return ATLAS_PALETTE[$value] ?? $value;
+}
+
+// Attribut style d'un élément coloré : la couleur choisie et le texte lisible dessus.
+function color_style(string $name, ?string $color, string $fallback = '#5c9973'): string
+{
+    $shown = display_color($color, $fallback);
+    return ' style="--' . $name . '-color:' . $shown . ';--' . $name . '-ink:' . ink_on($shown) . '"';
 }
 
 function valid_date(?string $date): bool

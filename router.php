@@ -34,12 +34,17 @@ $path = '/' . trim($decodedPath, '/');
 // Old addresses such as /login.php use the same routes.
 $path = preg_replace('/\.php$/', '', $path);
 
+// Couleurs du thème : ni session ni base, la réponse reste en cache.
+if (($path === '/' || $path === '/index') && isset($_GET['theme'])) {
+    require_once __DIR__ . '/app/theme.php';
+    send_theme_css(is_string($_GET['theme']) ? $_GET['theme'] : '');
+}
+
 $routes = [
     '/' => ['file' => 'index.php'],
     '/index' => ['file' => 'index.php'],
     '/projects' => ['file' => 'index.php', 'query' => ['view' => 'projects']],
     '/profile' => ['file' => 'app/account.php'],
-    '/help' => ['file' => 'help.php'],
     '/admin' => ['file' => 'app/admin.php'],
     '/login' => ['file' => 'app/account.php'],
     '/logout' => ['file' => 'app/account.php'],

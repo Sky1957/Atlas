@@ -5,6 +5,23 @@
   const csrf = $('meta[name="csrf-token"]')?.content || '';
   const actionUrl = $('meta[name="action-endpoint"]')?.content || '/action';
 
+  /* ---------- Couleurs ---------- */
+  // Texte lisible sur une couleur quelconque. Même règle que ink_on() dans app/theme.php.
+  const luminance = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).map((v) => (v <= 10 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const inkOn = (hex) => { const l = luminance(hex); if (1.05 / (l + 0.05) >= 4.5) return '#ffffff'; return (l + 0.05) / (luminance('#1d2330') + 0.05) >= 4.5 ? '#1d2330' : '#000000'; };
+  const isHex = (color) => /^#[0-9a-f]{6}$/i.test(color || '');
+  window.atlasInk = inkOn; // whiteboard.js
+  // Si le navigateur ou un proxy a bloqué les attributs style, les mêmes couleurs passent par le script.
+  const repairStyles = (root = document) => root.querySelectorAll('[style]').forEach((node) => { if (!node.style.cssText) node.style.cssText = node.getAttribute('style'); });
+  repairStyles();
+  const paintLabel = (node, color) => {
+    [...node.classList].filter((name) => name.startsWith('lc-')).forEach((name) => node.classList.remove(name));
+    ['--lc', '--lc-text'].forEach((name) => node.style.removeProperty(name));
+    if (!color) return;
+    node.classList.add(isHex(color) ? 'lc-free' : `lc-${color}`);
+    if (isHex(color)) { node.style.setProperty('--lc', color); node.style.setProperty('--lc-text', inkOn(color)); }
+  };
+
   /* ---------- Messages flash ---------- */
   const dismissFlash = (flash) => { if (!flash || flash.classList.contains('is-closing')) return; flash.classList.add('is-closing'); setTimeout(() => flash.remove(), 220); };
   $$('.flash').forEach((flash) => { $('.flash-close', flash)?.addEventListener('click', () => dismissFlash(flash)); setTimeout(() => dismissFlash(flash), 5000); });
@@ -40,7 +57,11 @@
     form.submit();
   };
   // Appel AJAX : renvoie le JSON du serveur ou lève une erreur lisible.
-  const api = async (fields) => {
+  // writes : une réponse demandée avant une modification locale est périmée, la mise à jour en direct l’ignore.
+  const writes = { pending: 0, count: 0, done: () => {} };
+  const trackWrite = (promise) => { writes.pending += 1; writes.count += 1; return promise.finally(() => { writes.pending -= 1; writes.done(); }); };
+  const api = (fields) => (/^(get|read)_/.test(fields.action) ? send(fields) : trackWrite(send(fields)));
+  const send = async (fields) => {
     const body = new FormData();
     Object.entries({ _csrf: csrf, ...fields }).forEach(([name, value]) => body.append(name, String(value)));
     const response = await fetch(actionUrl, { method: 'POST', body, credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch', Accept: 'application/json' } });
@@ -57,6 +78,8 @@
   const isMobile = () => window.matchMedia('(max-width: 760px)').matches;
   let collapsed = false;
   try { collapsed = localStorage.getItem('atlas_sidebar_collapsed') === '1'; } catch (error) { collapsed = false; }
+  // Onglets qui défilent sur téléphone : montrer celui qui est ouvert.
+  const openTab = $('.adm-tab.is-active'); if (openTab) openTab.parentElement.scrollLeft = openTab.offsetLeft - openTab.parentElement.offsetLeft - 24;
   const applySidebar = () => {
     document.body.classList.toggle('sidebar-collapsed', !isMobile() && collapsed);
     sidebarToggle?.setAttribute('aria-expanded', String(isMobile() ? document.body.classList.contains('mobile-menu-open') : !collapsed));
@@ -98,11 +121,23 @@
   $('[data-confirm-ok]', confirmBackdrop).addEventListener('click', () => { const callback = confirmCallback; closeConfirmation(); callback?.(); });
   $('[data-confirm-cancel]', confirmBackdrop).addEventListener('click', closeConfirmation);
   confirmBackdrop.addEventListener('mousedown', (event) => { if (event.target === confirmBackdrop) closeConfirmation(); });
-  $$('form[data-confirm]').forEach((form) => form.addEventListener('submit', (event) => {
-    if (form.dataset.confirmed === '1') { delete form.dataset.confirmed; return; }
-    event.preventDefault();
-    openConfirmation(form.dataset.confirm || 'Confirmer cette action ?', () => { form.dataset.confirmed = '1'; form.submit(); });
-  }));
+  // Écouté sur le document : ces formulaires peuvent être remplacés par une mise à jour en direct.
+  document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (form.matches('[data-confirm]')) {
+      if (form.dataset.confirmed !== '1') {
+        event.preventDefault();
+        openConfirmation(form.dataset.confirm || 'Confirmer cette action ?', () => { form.dataset.confirmed = '1'; form.requestSubmit(); });
+        return;
+      }
+      delete form.dataset.confirmed;
+    }
+    // Envoyé sans recharger ; la mise à jour en direct affiche ensuite le résultat.
+    if (form.matches('[data-live-form]')) {
+      event.preventDefault();
+      api(Object.fromEntries(new FormData(form))).then(() => { if (form.closest('#boardSettingsModal')) form.closest('.modal-backdrop').hidden = true; }).catch((error) => toast(error.message));
+    }
+  });
   $$('[data-auto-submit]').forEach((control) => control.addEventListener('change', () => control.form?.submit()));
 
   /* ---------- Fenêtres modales génériques ---------- */
@@ -133,35 +168,64 @@
     closeMenus();
   });
 
-  /* ---------- Thèmes ---------- */
-  const themeNames = ['light', 'dark', 'midnight', 'graphite', 'ember', 'plum', 'ocean', 'forest', 'violet'];
-  $$('[data-theme-choice]').forEach((button) => button.addEventListener('click', () => {
-    const theme = button.dataset.themeChoice || '';
-    if (!themeNames.includes(theme)) return;
-    document.documentElement.dataset.theme = theme;
-    document.cookie = `atlas_theme=${encodeURIComponent(theme)}; path=/; max-age=31536000; samesite=lax`;
-  }));
+  /* ---------- Créer son thème : la feuille du thème est rechargée avec les couleurs choisies ---------- */
+  const themeEditor = $('[data-theme-editor]');
+  if (themeEditor) {
+    const link = $('[data-theme-link]');
+    const saved = link.href;
+    const inputs = $$('input[type="color"]', themeEditor);
+    const start = $('[data-theme-start]', themeEditor);
+    const initial = inputs.map((input) => input.value);
+    let timer = null;
+    // L'ancienne feuille reste jusqu'à l'arrivée de la nouvelle : pas de page sans couleurs.
+    const use = (href) => {
+      const old = $$('[data-theme-link]');
+      const fresh = link.cloneNode();
+      fresh.href = href;
+      fresh.addEventListener('load', () => old.forEach((node) => node.remove()));
+      old[old.length - 1].after(fresh);
+    };
+    const label = () => inputs.forEach((input) => { $('code', input.closest('label')).textContent = input.value; });
+    const show = () => {
+      label();
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const url = new URL(saved);
+        url.searchParams.set('theme', inputs.map((input) => input.value.slice(1)).join('-'));
+        use(url.href);
+      }, 120);
+    };
+    inputs.forEach((input) => input.addEventListener('input', show));
+    start.addEventListener('change', () => { if (!start.value) return; start.value.split('-').forEach((hex, i) => { inputs[i].value = `#${hex}`; }); show(); });
+    $('[data-theme-cancel]', themeEditor).addEventListener('click', () => { clearTimeout(timer); inputs.forEach((input, i) => { input.value = initial[i]; }); start.value = ''; label(); use(saved); });
+  }
 
   /* ---------- Sélecteurs de couleur ---------- */
+  // Case « ma couleur » : montre la couleur libre choisie, ou l'arc-en-ciel.
+  const paintFree = (free, color) => {
+    free.classList.toggle('selected', Boolean(color));
+    free.style.background = color || '';
+    free.style.color = color ? inkOn(color) : '';
+    if (color) $('input', free).value = color;
+  };
   $$('[data-color-picker]').forEach((picker) => {
     const input = $('[data-color-input]', picker);
-    const preview = $('[data-color-preview]', picker);
+    const free = $('[data-color-free]', picker);
     const swatches = $$('[data-color]', picker);
-    const radios = $$('input[type="radio"]', picker);
     const boardPreview = picker.closest('form')?.querySelector('[data-board-preview]');
     const setColor = (color) => {
-      if (!/^#[0-9a-f]{6}$/i.test(color || '')) color = swatches[0]?.dataset.color || radios[0]?.value || '#0c66e4';
-      if (input) input.value = color;
-      const shown = swatches.find((swatch) => swatch.dataset.color?.toLowerCase() === color.toLowerCase())?.dataset.display || color;
-      if (preview) preview.style.backgroundColor = shown;
-      if (boardPreview) boardPreview.style.setProperty('--board-color', shown);
-      swatches.forEach((swatch) => swatch.classList.toggle('selected', swatch.dataset.color?.toLowerCase() === color.toLowerCase()));
-      radios.forEach((radio) => { radio.checked = radio.value.toLowerCase() === color.toLowerCase(); radio.closest('.color-choice')?.classList.toggle('selected', radio.checked); });
+      input.value = color;
+      const known = swatches.find((swatch) => swatch.dataset.color === color.toLowerCase());
+      swatches.forEach((swatch) => swatch.classList.toggle('selected', swatch === known));
+      paintFree(free, known ? '' : color);
+      boardPreview?.style.setProperty('--board-color', known?.dataset.display || color);
     };
     swatches.forEach((swatch) => swatch.addEventListener('click', () => setColor(swatch.dataset.color)));
-    radios.forEach((radio) => radio.addEventListener('change', () => setColor(radio.value)));
-    setColor($('input[type="radio"]:checked', picker)?.value || input?.value);
+    $('input', free).addEventListener('input', (event) => setColor(event.target.value));
+    picker.addEventListener('atlas:color', (event) => setColor(event.detail));
+    setColor(input.value);
   });
+  $$('[data-submit-color]').forEach((input) => input.addEventListener('change', () => input.form.submit()));
 
   /* ---------- Recherche (Ctrl+K) ---------- */
   const search = $('#globalSearch');
@@ -202,7 +266,7 @@
         const row = document.createElement('button');
         row.type = 'button';
         row.className = `notif-item notif-${item.type}${item.read ? '' : ' is-unread'}`;
-        const avatar = document.createElement('span'); avatar.className = 'avatar avatar-sm'; avatar.textContent = item.type === 'due' ? '⏰' : item.initials;
+        const avatar = document.createElement('span'); avatar.className = 'avatar avatar-sm'; avatar.append(item.type === 'due' ? icon('clock') : item.initials);
         const body = document.createElement('span'); body.className = 'notif-body';
         const text = document.createElement('span'); text.textContent = item.text;
         const when = document.createElement('small'); when.textContent = item.when;
@@ -248,21 +312,33 @@
   boardData.members = boardData.members || [];
   const labelColors = boardData.label_colors || {};
   let suppressClickUntil = 0;
-  let labelsDirty = false;
 
+  // Une icône de assets/icons.svg.
+  const iconsUrl = document.querySelector('meta[name="atlas-icons"]')?.content;
+  const icon = (name) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'ic'); svg.setAttribute('aria-hidden', 'true');
+    svg.appendChild(document.createElementNS(svg.namespaceURI, 'use')).setAttribute('href', `${iconsUrl}#${name}`);
+    return svg;
+  };
   const el = (tag, attrs = {}, ...children) => {
     const node = document.createElement(tag);
     Object.entries(attrs).forEach(([key, value]) => {
-      if (value === null || value === undefined || value === false) return;
+      if (value === null || value === undefined || value === false || key === 'icon') return;
       if (key === 'class') node.className = value;
       else if (key === 'text') node.textContent = value;
+      else if (key === 'lc') paintLabel(node, value);
       else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
       else node.setAttribute(key, value === true ? '' : value);
     });
     children.flat().forEach((child) => { if (child !== null && child !== undefined && child !== false) node.append(child); });
+    if (attrs.icon) node.prepend(icon(attrs.icon), node.childNodes.length ? ' ' : '');
     return node;
   };
   const fromHtml = (html) => { const template = document.createElement('template'); template.innerHTML = html.trim(); return template.content.firstElementChild; };
+  const paintList = (list, color) => { list.classList.toggle('has-color', Boolean(color)); if (color) list.style.setProperty('--list-color', color); else list.style.removeProperty('--list-color'); };
+  // Code de couleur d'un nom de LABEL_COLORS, lu dans la feuille de style.
+  const labelHex = (key) => { if (isHex(key)) return key; const probe = el('i', { class: `lc-${key}` }); document.body.append(probe); const hex = getComputedStyle(probe).getPropertyValue('--lc').trim(); probe.remove(); return hex; };
   const refreshCounts = () => $$('[data-list]', canvas).forEach((list) => {
     const count = $('[data-list-count]', list);
     if (count) count.textContent = String($$('[data-card]', list).length);
@@ -271,13 +347,174 @@
   const memberById = (id) => boardData.members.find((member) => member.id === Number(id));
   const labelById = (id) => boardData.labels.find((label) => label.id === Number(id));
 
+  /* ---------- Diagramme de Gantt ---------- */
+  const ganttBox = $('[data-gantt]', board);
+  const ganttScroll = $('[data-gantt-scroll]', board);
+  let ganttCards = JSON.parse($('#ganttData').textContent);
+  const isGantt = () => board.classList.contains('is-gantt');
+  const monthNames = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+  const dateParts = (date) => date.split('-').map(Number);
+  const monthIndex = (date) => { const [year, month] = dateParts(date); return year * 12 + month - 1; };
+  const today = () => { const now = new Date(); return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-'); };
+  const shortDate = (date) => { const [year, month, day] = dateParts(date); return `${day} ${monthNames[month - 1]} ${year}`; };
+  const quarterOf = (month) => Math.floor(month / 3) * 3;
+  // Par défaut : le trimestre de la plus ancienne tâche en cours, sans remonter à plus de deux trimestres.
+  const defaultMonth = () => {
+    const now = quarterOf(monthIndex(today()));
+    const open = ganttCards.filter((item) => !item.done && (item.start || item.due)).map((item) => quarterOf(monthIndex(item.start || item.due)));
+    return Math.max(now - 6, Math.min(now, ...open));
+  };
+  let ganttMonth = null;
+  // Les 12 mois ont la même largeur : position d’une date en pourcentage. atEnd : à la fin de ce jour-là.
+  const ganttPercent = (date, atEnd) => {
+    const [year, month, day] = dateParts(date);
+    return ((monthIndex(date) - ganttMonth + (day - (atEnd ? 0 : 1)) / new Date(year, month, 0).getDate()) / 12) * 100;
+  };
+  const ganttStatus = (item) => {
+    if (item.done) return ['done', 'Terminé'];
+    if (!item.start && !item.due) return ['none', 'Sans date'];
+    if (item.due && item.due < today()) return ['late', 'En retard'];
+    if ((item.start || item.due) <= today()) return ['progress', 'En cours'];
+    return ['planned', 'À venir'];
+  };
+  const ganttColors = $('[data-gantt-colors]', ganttBox);
+  try { ganttColors.value = localStorage.getItem('atlas-gantt-colors') || 'status'; } catch { /* stockage bloqué */ }
+  if (!ganttColors.value) ganttColors.value = 'status';
+  const ganttColor = (card) => {
+    if (ganttColors.value === 'list') return boardData.lists.find((list) => list.id === card.list_id)?.color;
+    if (ganttColors.value === 'label') return boardData.labels.find((label) => card.label_ids.includes(label.id))?.color;
+    return ganttColors.value === 'cover' ? card.cover : '';
+  };
+  const ganttRow = (item, key, isSub, number, color) => {
+    const [state, stateText] = ganttStatus(item);
+    const locked = denied('edit_cards');
+    // Une automatisation peut fixer une échéance avant le début : la barre reste lisible.
+    const [first, last] = [item.start || item.due, item.due || item.start].sort();
+    const cell = (cls, ...children) => el('td', { class: cls }, ...children);
+    const date = (field, value, label) => cell('gantt-date', el('input', { type: 'date', value, min: '2000-01-01', max: '2099-12-31', disabled: locked, 'data-gantt-field': field, 'aria-label': `${label} : ${item.title}` }));
+    const open = (text) => el('button', { type: 'button', class: 'gantt-open', 'data-gantt-open': '', text });
+    const line = cell('gantt-line');
+    if (first) {
+      const left = ganttPercent(first, false);
+      const right = ganttPercent(last, true);
+      if (right <= 0) line.append(el('span', { class: 'gantt-out', title: 'Avant cette période', icon: 'left' }));
+      else if (left >= 100) line.append(el('span', { class: 'gantt-out is-after', title: 'Après cette période', icon: 'right' }));
+      else {
+        const bar = el('button', { type: 'button', class: `gantt-bar is-${state}`, tabindex: '-1', 'data-gantt-open': '', title: `${item.title} : ${first === last ? shortDate(first) : `${shortDate(first)} – ${shortDate(last)}`} (${stateText})`, 'aria-hidden': 'true' });
+        if (color) bar.style.background = labelHex(color); // sans couleur choisie : celle du statut
+        bar.style.left = `${Math.max(0, left).toFixed(2)}%`;
+        bar.style.width = `${(Math.min(100, right) - Math.max(0, left)).toFixed(2)}%`;
+        line.append(bar);
+      }
+    }
+    const now = ganttPercent(today(), false);
+    if (now >= 0 && now < 100) { const mark = el('i', { class: 'gantt-now' }); mark.style.left = `${now.toFixed(2)}%`; line.append(mark); }
+    const people = isSub
+      ? el('select', { 'data-gantt-field': 'user_id', disabled: locked, 'aria-label': `Personne : ${item.title}` }, el('option', { value: '0', text: '–' }), boardData.members.map((member) => el('option', { value: String(member.id), text: member.name, selected: member.id === item.user_id })))
+      : el('button', { type: 'button', class: 'gantt-people', disabled: locked, 'data-gantt-people': '', 'aria-label': `Membres : ${item.title}`, title: 'Modifier les membres' }, item.member_ids.map(memberById).filter(Boolean).map((member) => el('span', { class: 'avatar avatar-xs', title: member.name, text: member.initials })), item.member_ids.some(memberById) ? null : '+');
+    return el('tr', { class: isSub ? 'gantt-sub' : 'gantt-task', 'data-gantt-row': key },
+      cell('gantt-id', number ? String(number) : ''),
+      cell('gantt-name', isSub ? '' : open(item.title), isSub ? null : el('small', { text: listName(item.list_id) })),
+      cell('gantt-name', isSub ? open(item.title) : ''),
+      cell('gantt-person', people),
+      date('start_date', item.start, 'Début'), date('due_date', item.due, 'Fin'),
+      cell('gantt-days', item.start && item.due ? `${Math.round((Date.UTC(...dateArgs(last)) - Date.UTC(...dateArgs(first))) / 86400000) + 1} j` : '–'),
+      line, cell('gantt-state', el('span', { class: `gantt-pill is-${state}`, text: stateText })));
+  };
+  const dateArgs = (date) => { const [year, month, day] = dateParts(date); return [year, month - 1, day]; };
+  function renderGantt() {
+    if (!isGantt()) return;
+    ganttMonth ??= defaultMonth();
+    const months = Array.from({ length: 12 }, (_, i) => ganttMonth + i);
+    $('[data-gantt-period]', ganttBox).textContent = [months[0], months[11]].map((m) => `${monthNames[m % 12]} ${Math.floor(m / 12)}`).join(' – ');
+    const withSubtasks = $('[data-gantt-subtasks]', ganttBox).checked;
+    const rows = [];
+    let number = 0;
+    ganttCards.forEach((item) => {
+      number += 1;
+      if ($(`#card-${item.id}`, canvas)?.hidden) return; // filtres du tableau
+      const color = ganttColor(item);
+      rows.push(ganttRow(item, `card-${item.id}`, false, number, color));
+      if (withSubtasks) item.subtasks.forEach((sub) => rows.push(ganttRow(sub, `item-${sub.id}`, true, 0, color)));
+    });
+    const quarters = el('div', { class: 'gantt-quarters' }, [0, 3, 6, 9].map((i) => el('span', { text: `T${(months[i] % 12) / 3 + 1} ${Math.floor(months[i] / 12)}` })));
+    const names = el('div', { class: 'gantt-months' }, months.map((m) => el('span', { text: monthNames[m % 12] })));
+    const head = el('thead', {}, el('tr', {}, ['N°', 'Tâche', 'Sous-tâche', 'Personne', 'Début', 'Fin', 'Durée'].map((text) => el('th', { scope: 'col', text })), el('th', { scope: 'col', class: 'gantt-scale' }, quarters, names), el('th', { scope: 'col', text: 'Statut' })));
+    const table = $('table', ganttScroll);
+    const old = $$('[data-gantt-row]', ganttScroll);
+    // Mêmes lignes : seules les cases changées sont remplacées, sauf celle où la personne est en train de saisir.
+    if (table && rows.length && old.length === rows.length && old.every((row, i) => row.dataset.ganttRow === rows[i].dataset.ganttRow)) {
+      table.tHead.replaceWith(head);
+      old.forEach((row, i) => [...row.cells].forEach((cell, j) => {
+        const fresh = rows[i].cells[0]; // la case précédente vient d’être retirée ou écartée
+        if (cell.outerHTML === fresh.outerHTML || cell.contains(document.activeElement)) fresh.remove(); else cell.replaceWith(fresh);
+      }));
+      return;
+    }
+    const focus = document.activeElement?.closest('[data-gantt-field]');
+    const key = focus && ganttScroll.contains(focus) ? `[data-gantt-row="${focus.closest('tr').dataset.ganttRow}"] [data-gantt-field="${focus.dataset.ganttField}"]` : '';
+    ganttScroll.replaceChildren(el('table', { class: 'gantt-table' }, head, el('tbody', {}, rows.length ? rows : el('tr', {}, el('td', { colspan: '9', class: 'gantt-empty', text: ganttCards.length ? 'Aucune carte ne correspond aux filtres.' : 'Ce tableau n’a pas encore de carte.' })))));
+    if (key) $(key, ganttScroll)?.focus();
+  }
+  const saveGanttField = async (input) => {
+    clearTimeout(input.saveTimer);
+    if (!input.isConnected || !input.validity.valid || input.value === input.dataset.sent) return;
+    const isSelect = input.tagName === 'SELECT';
+    if (!isSelect && input.dataset.sent === undefined && input.value === input.getAttribute('value')) return;
+    input.dataset.sent = input.value;
+    const [kind, id] = input.closest('tr').dataset.ganttRow.split('-');
+    const target = kind === 'card' ? { action: 'update_card', task_id: id } : { action: 'update_check_item', item_id: id };
+    try { applyCard(await api({ ...target, [input.dataset.ganttField]: input.value })); } catch (error) {
+      toast(error.message);
+      delete input.dataset.sent;
+      if (!isSelect) input.value = input.getAttribute('value');
+    }
+  };
+  ganttScroll.addEventListener('change', (event) => {
+    const input = event.target.closest('[data-gantt-field]');
+    if (!input) return;
+    clearTimeout(input.saveTimer);
+    // Au clavier, une date est valide avant d’être complète (année 2002 puis 2027) : on attend la fin de la frappe.
+    input.saveTimer = setTimeout(() => saveGanttField(input), input.tagName === 'SELECT' ? 0 : 900);
+  });
+  ganttScroll.addEventListener('focusout', (event) => {
+    const input = event.target.closest('[data-gantt-field]');
+    if (!input) return;
+    if (input.type === 'date') { if (!input.validity.valid) input.value = input.getAttribute('value'); saveGanttField(input); }
+    setTimeout(renderGantt, 0);
+  });
+  ganttScroll.addEventListener('click', (event) => {
+    const people = event.target.closest('[data-gantt-people]');
+    if (!people && !event.target.closest('[data-gantt-open]')) return;
+    const key = event.target.closest('tr').dataset.ganttRow;
+    const item = ganttCards.find((c) => key === `card-${c.id}` || c.subtasks.some((sub) => key === `item-${sub.id}`));
+    const front = item && $(`#card-${item.id}`, canvas);
+    if (front) openFromQuick(front, people ? 'members' : '');
+  });
+  $$('[data-gantt-move]', ganttBox).forEach((button) => button.addEventListener('click', () => { ganttMonth += Number(button.dataset.ganttMove); renderGantt(); }));
+  ganttColors.addEventListener('change', () => { try { localStorage.setItem('atlas-gantt-colors', ganttColors.value); } catch { /* stockage bloqué */ } renderGantt(); });
+  $('[data-gantt-today]', ganttBox).addEventListener('click', () => { ganttMonth = quarterOf(monthIndex(today())); renderGantt(); });
+  $('[data-gantt-subtasks]', ganttBox).addEventListener('change', () => renderGantt());
+  $('[data-toggle-gantt]', board).addEventListener('click', (event) => {
+    const on = board.classList.toggle('is-gantt');
+    event.currentTarget.setAttribute('aria-pressed', String(on));
+    history.replaceState(null, '', `${location.pathname}?project=${projectId}${on ? '&view=gantt' : ''}`);
+    renderGantt();
+  });
+
   /* ---------- Filtres ---------- */
   const filterPanel = $('.filter-panel', board);
   const filterLabels = $('[data-filter-labels]', board);
+  // Garde les cases cochées quand la liste des étiquettes ou des membres est redessinée.
+  const filterKey = (input) => input.dataset.filterLabel ?? input.dataset.filterMember;
+  const checkedFilters = (root) => $$('input:checked', root).map(filterKey);
+  const restoreFilters = (root, keys) => $$('input', root).forEach((input) => { input.checked = keys.includes(filterKey(input)); });
   const renderFilterLabels = () => {
     if (!filterLabels) return;
+    const kept = checkedFilters(filterLabels);
     filterLabels.replaceChildren(el('label', { class: 'check-row' }, el('input', { type: 'checkbox', 'data-filter-label': 'none' }), el('span', { class: 'label-swatch label-none' }), 'Aucune étiquette'),
-      ...boardData.labels.map((label) => el('label', { class: 'check-row' }, el('input', { type: 'checkbox', 'data-filter-label': String(label.id) }), el('span', { class: `label-swatch lc-${label.color}`, text: label.name }))));
+      ...boardData.labels.map((label) => el('label', { class: 'check-row' }, el('input', { type: 'checkbox', 'data-filter-label': String(label.id) }), el('span', { class: 'label-swatch', lc: label.color, text: label.name }))));
+    restoreFilters(filterLabels, kept);
   };
   renderFilterLabels();
   const applyFilters = () => {
@@ -300,6 +537,7 @@
     const count = $('[data-filter-count]', board);
     if (count) { count.hidden = !active; count.textContent = String(active); }
     $('[data-filter-button]', board)?.classList.toggle('is-active', active > 0);
+    renderGantt();
   };
   window.atlasFilter = applyFilters;
   filterPanel?.addEventListener('input', applyFilters);
@@ -316,7 +554,7 @@
     try {
       const data = await api({ action: 'toggle_star', project_id: projectId });
       button.classList.toggle('is-starred', data.starred);
-      button.textContent = data.starred ? '★' : '☆';
+      button.replaceChildren(icon(data.starred ? 'star-full' : 'star'));
       button.setAttribute('aria-pressed', String(data.starred));
     } catch (error) { toast(error.message); }
   });
@@ -346,21 +584,31 @@
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !popover.hidden) { event.preventDefault(); event.stopPropagation(); closePopover(); } }, true);
 
   /* ---------- Éditeur d'étiquettes (popover et fenêtre du tableau) ---------- */
+  // Couleurs proposées, puis une couleur libre. onPick reçoit la couleur ; final : le sélecteur vient d'être refermé.
+  const colorGrid = (current, onPick) => {
+    const pick = (button, color, final) => {
+      $$('.label-color', grid).forEach((item) => item.classList.toggle('selected', item === button));
+      paintFree(free, button === free ? color : '');
+      onPick(color, final);
+    };
+    const free = el('label', { class: 'label-color color-free', title: 'Choisir ma couleur', icon: 'plus' });
+    free.append(el('input', { type: 'color', value: isHex(current) ? current : '#7a4fd0', 'aria-label': 'Choisir ma couleur', oninput: (event) => pick(free, event.target.value, false), onchange: (event) => pick(free, event.target.value, true) }));
+    const grid = el('div', { class: 'label-color-grid' }, Object.entries(labelColors).map(([key, title]) => el('button', { type: 'button', class: `label-color${key === current ? ' selected' : ''}`, lc: key, title, 'aria-label': title, onclick: (event) => pick(event.currentTarget, key, true) })), free);
+    if (isHex(current)) paintFree(free, current);
+    return grid;
+  };
   const labelEditor = (label, done) => {
     let color = label?.color || 'green';
     const name = el('input', { value: label?.name || '', maxlength: '60', placeholder: 'Nom (facultatif)' });
-    const preview = el('span', { class: `card-label lc-${color} label-preview`, text: label?.name || '' });
+    const preview = el('span', { class: 'card-label label-preview', lc: color, text: label?.name || '' });
     name.addEventListener('input', () => { preview.textContent = name.value; });
-    const grid = el('div', { class: 'label-color-grid' }, Object.entries(labelColors).map(([key, title]) => el('button', { type: 'button', class: `label-color lc-${key}${key === color ? ' selected' : ''}`, title, 'aria-label': title, onclick: (event) => {
-      color = key; preview.className = `card-label lc-${key} label-preview`;
-      $$('.label-color', grid).forEach((button) => button.classList.toggle('selected', button === event.currentTarget));
-    } })));
+    const grid = colorGrid(color, (picked) => { color = picked; paintLabel(preview, picked); });
     const save = async () => {
       try {
         const data = await api({ action: 'save_label', project_id: projectId, label_id: label?.id || 0, name: name.value.trim(), color });
         const existing = labelById(data.label.id);
         if (existing) Object.assign(existing, data.label); else boardData.labels.push(data.label);
-        labelsDirty = true; renderFilterLabels(); done(data.label);
+        renderFilterLabels(); done(data.label);
       } catch (error) { toast(error.message); }
     };
     name.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); save(); } });
@@ -368,35 +616,24 @@
       el('div', { class: 'composer-actions' }, el('button', { type: 'button', class: 'button primary', text: label ? 'Enregistrer' : 'Créer', onclick: save }),
         label ? el('span', { class: 'spacer' }) : null,
         label ? el('button', { type: 'button', class: 'button danger', text: 'Supprimer', onclick: () => openConfirmation('Supprimer cette étiquette ? Elle sera retirée de toutes les cartes.', async () => {
-          try { await api({ action: 'delete_label', project_id: projectId, label_id: label.id }); boardData.labels = boardData.labels.filter((item) => item.id !== label.id); labelsDirty = true; renderFilterLabels(); done(null); } catch (error) { toast(error.message); }
+          try { await api({ action: 'delete_label', project_id: projectId, label_id: label.id }); boardData.labels = boardData.labels.filter((item) => item.id !== label.id); renderFilterLabels(); done(null); } catch (error) { toast(error.message); }
         }) }) : null));
   };
   const boardLabelsEditor = $('[data-board-labels-editor]');
   const renderBoardLabels = () => {
     if (!boardLabelsEditor) return;
     boardLabelsEditor.replaceChildren(el('div', { class: 'label-picker' }, boardData.labels.map((label) => el('div', { class: 'label-pick-row' },
-      el('span', { class: `card-label lc-${label.color} label-wide`, text: label.name }),
-      el('button', { type: 'button', class: 'icon-button', title: 'Modifier', text: '✎', onclick: () => boardLabelsEditor.replaceChildren(labelEditor(label, renderBoardLabels)) })))),
+      el('span', { class: 'card-label label-wide', lc: label.color, text: label.name }),
+      el('button', { type: 'button', class: 'icon-button', title: 'Modifier', icon: 'pencil', onclick: () => boardLabelsEditor.replaceChildren(labelEditor(label, renderBoardLabels)) })))),
       el('button', { type: 'button', class: 'button secondary full', text: 'Créer une étiquette', onclick: () => boardLabelsEditor.replaceChildren(labelEditor(null, renderBoardLabels)) }));
   };
   renderBoardLabels();
-  $('#labelsModal')?.addEventListener('mousedown', () => {});
-  const reloadIfLabelsChanged = () => { if (labelsDirty) location.reload(); };
-  $$('[data-close-labels]').forEach((button) => button.addEventListener('click', reloadIfLabelsChanged));
 
   /* ---------- Fiche détaillée d'une carte ---------- */
   let card = null;
   let showDetails = true;
   const autoGrow = (area) => { if (!area) return; area.style.height = 'auto'; area.style.height = `${area.scrollHeight}px`; };
   const cd = (name) => $(`[data-cd-${name}]`, cardModal);
-  // Les éléments archivés sont rendus côté serveur : après un archivage en direct, on recharge pour les afficher.
-  let archivesDirty = false;
-  document.addEventListener('click', (event) => {
-    if (!archivesDirty || !event.target.closest('[data-open-archives]')) return;
-    event.preventDefault(); event.stopImmediatePropagation();
-    location.replace(`${location.pathname}${location.search}#archives`); location.reload();
-  }, true);
-  if (location.hash === '#archives') { history.replaceState(null, '', location.pathname + location.search); const modal = document.getElementById('archivesModal'); if (modal) modal.hidden = false; }
   // Boutons de carte affichés sous chaque carte du tableau (même règles de visibilité que dans la fiche).
   const decorateCard = (front) => {
     $('.card-buttons', front)?.remove();
@@ -407,17 +644,17 @@
     if (!buttons.length) return;
     front.appendChild(el('div', { class: 'card-buttons' }, buttons.map((b) => {
       const locked = b.members_only && !isMember;
-      return el('button', { type: 'button', class: 'card-run', 'data-card-run': String(b.id), disabled: locked, title: locked ? 'Réservé aux membres de la carte' : b.name, text: `${b.members_only ? '🔒' : '⚡'} ${b.name}` });
+      return el('button', { type: 'button', class: 'card-run', 'data-card-run': String(b.id), disabled: locked, title: locked ? 'Réservé aux membres de la carte' : b.name, icon: b.members_only ? 'lock' : 'bolt', text: b.name });
     })));
   };
   const decorateCards = () => { if (canvas) $$('[data-card]', canvas).forEach(decorateCard); };
   const applyCard = (data) => {
     if (data.deleted) { closeCard(); return; }
-    const front = document.getElementById(`card-${data.card.id}`);
+    const front = $(`#card-${data.card.id}`, canvas); // la fenêtre des archives a aussi des cartes
     const fresh = fromHtml(data.card_html);
     decorateCard(fresh);
     const oldListId = front?.closest('[data-list]')?.dataset.listId;
-    if (data.card.archived) { front?.remove(); archivesDirty = true; }
+    if (data.card.archived) front?.remove();
     else if (front) front.replaceWith(fresh);
     else {
       const after = data.after_id ? document.getElementById(`card-${data.after_id}`) : null;
@@ -425,7 +662,7 @@
       if (after) after.after(fresh); else list?.appendChild(fresh);
     }
     if (!data.card.archived && front && oldListId !== String(data.card.list_id)) {
-      $(`[data-list][data-list-id="${data.card.list_id}"] [data-list-cards]`, canvas)?.appendChild(document.getElementById(`card-${data.card.id}`));
+      $(`[data-list][data-list-id="${data.card.list_id}"] [data-list-cards]`, canvas)?.appendChild(fresh);
     }
     refreshCounts();
     applyFilters();
@@ -443,13 +680,14 @@
     const coverImg = cd('cover-img');
     const coverAttachment = data.attachments.find((item) => item.id === data.cover_attachment_id);
     cover.hidden = !data.cover && !coverAttachment;
-    cover.className = `cd-cover${data.cover && !coverAttachment ? ` lc-${data.cover}` : ''}${coverAttachment ? ' has-image' : ''}`;
+    cover.className = `cd-cover${coverAttachment ? ' has-image' : ''}`;
+    paintLabel(cover, coverAttachment ? '' : data.cover);
     coverImg.hidden = !coverAttachment;
     if (coverAttachment && coverImg.getAttribute('src') !== coverAttachment.url) coverImg.src = coverAttachment.url;
     cd('archived').hidden = !data.archived;
     const complete = cd('complete');
     complete.classList.toggle('is-done', data.completed);
-    complete.textContent = data.completed ? '✓' : '';
+    
     complete.setAttribute('aria-pressed', String(data.completed));
     complete.title = data.completed ? 'Marquer comme non terminée' : 'Marquer comme terminée';
 
@@ -467,12 +705,15 @@
     cd('members').replaceChildren(...data.member_ids.map((id) => memberById(id)).filter(Boolean).map((member) => el('span', { class: 'avatar', title: member.name, text: member.initials })),
       el('button', { type: 'button', class: 'cd-add-chip', 'data-pop': 'members', 'aria-label': 'Ajouter un membre', text: '+' }));
     cd('labels-block').hidden = !data.label_ids.length;
-    cd('labels').replaceChildren(...data.label_ids.map((id) => labelById(id)).filter(Boolean).map((label) => el('button', { type: 'button', class: `card-label lc-${label.color} cd-label-chip`, 'data-pop': 'labels', text: label.name })),
+    cd('labels').replaceChildren(...data.label_ids.map((id) => labelById(id)).filter(Boolean).map((label) => el('button', { type: 'button', class: 'card-label cd-label-chip', lc: label.color, 'data-pop': 'labels', text: label.name })),
       el('button', { type: 'button', class: 'cd-add-chip', 'data-pop': 'labels', 'aria-label': 'Ajouter une étiquette', text: '+' }));
-    cd('due-block').hidden = !data.due_date;
+    cd('due-block').hidden = !data.due_date && !data.start_date;
+    cd('due-done').hidden = !data.due_date;
+    cd('due-state').hidden = true;
+    if (data.start_date && !data.due_date) cd('due-text').textContent = `Dès le ${shortDate(data.start_date)}`;
     if (data.due_date) {
       cd('due-done').checked = data.due_done;
-      cd('due-text').textContent = new Date(`${data.due_date}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+      cd('due-text').textContent = `${data.start_date ? `${shortDate(data.start_date)} – ` : ''}${shortDate(data.due_date)}`;
       const states = { done: 'Terminé', overdue: 'En retard', soon: 'Bientôt' };
       const state = cd('due-state');
       state.textContent = states[data.due_state] || '';
@@ -487,6 +728,8 @@
       description.textContent = data.description || (denied('edit_cards') ? 'Aucune description.' : 'Ajoutez une description plus détaillée…');
     }
 
+    // Un élément de checklist en cours de saisie survit au nouvel affichage.
+    const drafts = $$('.check-add:not([hidden])', cardModal).map((form) => { const area = $('textarea', form); return { id: form.closest('[data-checklist-id]').dataset.checklistId, text: area.value, focused: document.activeElement === area, start: area.selectionStart, end: area.selectionEnd }; });
     cd('checklists').replaceChildren(...data.checklists.map((checklist) => {
       const total = checklist.items.length;
       const doneCount = checklist.items.filter((item) => item.done).length;
@@ -501,20 +744,29 @@
         event.preventDefault();
         const text = textarea.value.trim();
         if (!text) return;
-        try { await cardAction({ action: 'add_check_item', checklist_id: checklist.id, text }); } catch (error) { return; }
+        textarea.value = '';
+        try { await cardAction({ action: 'add_check_item', checklist_id: checklist.id, text }); } catch (error) { textarea.value = text; return; }
         const again = $(`[data-checklist-id="${checklist.id}"]`, cardModal);
         if (again) { $('.check-add', again).hidden = false; $('.check-add-button', again).hidden = true; $('.check-add textarea', again).focus(); }
       });
       return el('section', { class: 'cd-section cd-checklist', 'data-checklist-id': String(checklist.id) },
-        el('div', { class: 'cd-checklist-head' }, el('h3', { class: 'card-detail-section' }, el('span', { text: '☑' }), checklist.title),
+        el('div', { class: 'cd-checklist-head' }, el('h3', { class: 'card-detail-section' }, el('span', { icon: 'checklist' }), checklist.title),
           el('button', { type: 'button', class: 'button secondary', 'data-need': 'edit_cards', text: 'Supprimer', onclick: () => openConfirmation(`Supprimer la checklist « ${checklist.title} » ?`, () => cardAction({ action: 'delete_checklist', checklist_id: checklist.id }).catch(() => {})) })),
         el('div', { class: 'check-progress' }, el('span', { text: `${percent} %` }), el('div', { class: `check-bar${percent === 100 ? ' is-complete' : ''}` }, el('i', { style: `width:${percent}%` }))),
         el('div', { class: 'check-items' }, checklist.items.map((item) => el('div', { class: `check-item${item.done ? ' is-done' : ''}` },
           el('input', { type: 'checkbox', checked: item.done, 'aria-label': item.text, disabled: denied('edit_cards'), onchange: () => cardAction({ action: 'toggle_check_item', item_id: item.id }).catch(() => {}) }),
-          el('span', { class: 'check-text', text: item.text }),
-          el('button', { type: 'button', class: 'icon-button check-delete', title: 'Supprimer', 'aria-label': 'Supprimer l’élément', text: '×', onclick: () => cardAction({ action: 'delete_check_item', item_id: item.id }).catch(() => {}) })))),
+          el('span', { class: 'check-text' }, item.text, item.start || item.due || memberById(item.user_id) ? el('small', { class: 'check-meta', text: [memberById(item.user_id)?.name, [...new Set([item.start, item.due])].filter(Boolean).map(shortDate).join(' – ')].filter(Boolean).join(' · ') }) : null),
+          el('button', { type: 'button', class: 'icon-button check-delete', title: 'Supprimer', 'aria-label': 'Supprimer l’élément', icon: 'close', onclick: () => cardAction({ action: 'delete_check_item', item_id: item.id }).catch(() => {}) })))),
         addButton, addForm);
     }));
+    drafts.forEach((draft) => {
+      const section = $(`[data-checklist-id="${draft.id}"]`, cardModal);
+      if (!section) return;
+      const area = $('.check-add textarea', section);
+      $('.check-add', section).hidden = false; $('.check-add-button', section).hidden = true;
+      area.value = draft.text;
+      if (draft.focused) { area.focus(); area.setSelectionRange(draft.start, draft.end); }
+    });
     // Les barres de progression sont dimensionnées par le DOM (pas d'attribut style bloqué par la CSP).
     $$('.check-bar i', cardModal).forEach((bar) => { bar.style.width = bar.getAttribute('style')?.match(/width:(\d+)%/)?.[1] + '%'; });
 
@@ -545,17 +797,18 @@
     cardModal.hidden = true;
     card = null;
     if (location.hash.startsWith('#card-')) history.replaceState(null, '', location.pathname + location.search);
-    reloadIfLabelsChanged();
   };
   $$('[data-close-modal]', cardModal).forEach((button) => button.addEventListener('click', closeCard));
   cardModal.addEventListener('mousedown', (event) => { if (event.target === cardModal) closeCard(); });
 
   const titleArea = cd('title');
   if (denied('edit_cards')) { titleArea.readOnly = true; [cd('list'), cd('due-done'), cd('complete')].forEach((control) => { control.disabled = true; }); cd('description').removeAttribute('tabindex'); }
-  if (denied('manage_lists')) $$('[data-list-rename]', canvas).forEach((input) => { input.readOnly = true; });
   titleArea.addEventListener('input', () => autoGrow(titleArea));
   titleArea.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); titleArea.blur(); } });
-  titleArea.addEventListener('blur', () => { const title = titleArea.value.trim(); if (card && title && title !== card.title) cardAction({ action: 'update_card', title }).catch(() => {}); else if (card) titleArea.value = card.title; });
+  // Sans frappe, le titre reçu entre-temps d’une autre personne ne doit pas être écrasé par l’ancien.
+  let titleBefore = '';
+  titleArea.addEventListener('focus', () => { titleBefore = titleArea.value; });
+  titleArea.addEventListener('blur', () => { const title = titleArea.value.trim(); if (card && title && titleArea.value !== titleBefore && title !== card.title) cardAction({ action: 'update_card', title }).catch(() => {}); else if (card) { titleArea.value = card.title; autoGrow(titleArea); } });
   cd('list').addEventListener('change', (event) => cardAction({ action: 'update_card', list_id: event.target.value }).catch(() => {}));
   cd('due-done').addEventListener('change', (event) => cardAction({ action: 'update_card', due_done: event.target.checked ? 1 : 0 }).catch(() => {}));
 
@@ -584,11 +837,11 @@
 
   const archiveCard = () => cardAction({ action: 'archive_card' }).catch(() => {});
   const deleteCard = () => openConfirmation('Supprimer cette carte définitivement ? Cette action est irréversible.', async () => {
-    try { await api({ action: 'delete_task', task_id: card.id }); document.getElementById(`card-${card.id}`)?.remove(); refreshCounts(); closeCard(); } catch (error) { toast(error.message); }
+    try { await api({ action: 'delete_task', task_id: card.id }); $(`#card-${card.id}`, canvas)?.remove(); refreshCounts(); closeCard(); } catch (error) { toast(error.message); }
   });
   const cardLink = () => `${location.origin}${location.pathname}${location.search.replace(/#.*/, '')}#card-${card.id}`;
   const copyLink = async () => { try { await navigator.clipboard.writeText(cardLink()); toast2('Lien copié.'); } catch (error) { window.prompt('Copiez le lien de la carte :', cardLink()); } };
-  cd('restore').addEventListener('click', () => cardAction({ action: 'restore_card' }).then(() => location.reload()).catch(() => {}));
+  cd('restore').addEventListener('click', () => cardAction({ action: 'restore_card' }).catch(() => {}));
   cd('complete').addEventListener('click', () => cardAction({ action: 'update_card', completed: card?.completed ? 0 : 1 }).catch(() => {}));
   const toggleDetails = cd('toggle-details');
   const updateDetailsLabel = () => { toggleDetails.textContent = showDetails ? 'Masquer les détails' : 'Afficher les détails'; };
@@ -605,7 +858,7 @@
       body.append('_csrf', csrf); body.append('action', 'upload_attachment'); body.append('task_id', String(card.id)); body.append('file', file, file.name || 'image.png');
       toast2(`Envoi de « ${file.name || 'image'} »…`);
       try {
-        const response = await fetch(actionUrl, { method: 'POST', body, credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch', Accept: 'application/json' } });
+        const response = await trackWrite(fetch(actionUrl, { method: 'POST', body, credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch', Accept: 'application/json' } }));
         let data = null; try { data = await response.json(); } catch (error) { data = null; }
         if (!response.ok || !data?.ok) throw new Error(data?.error || 'L’envoi du fichier a échoué (fichier trop lourd pour le serveur ?).');
         applyCard(data);
@@ -628,14 +881,14 @@
   /* Contenu des popovers */
   const popovers = {
     members: () => el('div', { class: 'pop-list' }, boardData.members.length ? boardData.members.map((member) => el('button', { type: 'button', class: 'pop-row', onclick: () => cardAction({ action: 'toggle_card_member', user_id: member.id }).then(() => showPopover('members')).catch(() => {}) },
-      el('span', { class: 'avatar avatar-sm', text: member.initials }), el('span', { class: 'pop-row-text', text: member.name }), card.member_ids.includes(member.id) ? el('span', { class: 'pop-check', text: '✓' }) : null)) : el('p', { class: 'muted-block', text: 'Aucun membre sur ce tableau.' })),
+      el('span', { class: 'avatar avatar-sm', text: member.initials }), el('span', { class: 'pop-row-text', text: member.name }), card.member_ids.includes(member.id) ? el('span', { class: 'pop-check', icon: 'check' }) : null)) : el('p', { class: 'muted-block', text: 'Aucun membre sur ce tableau.' })),
     labels: () => {
       const wrap = el('div', { class: 'label-picker' });
       const list = () => wrap.replaceChildren(
         ...boardData.labels.map((label) => el('div', { class: 'label-pick-row' },
           el('input', { type: 'checkbox', checked: card.label_ids.includes(label.id), 'aria-label': label.name || labelColors[label.color], onchange: () => cardAction({ action: 'toggle_card_label', label_id: label.id }).catch(() => {}) }),
-          el('button', { type: 'button', class: `card-label lc-${label.color} label-wide`, text: label.name, onclick: () => cardAction({ action: 'toggle_card_label', label_id: label.id }).then(list).catch(() => {}) }),
-          el('button', { type: 'button', class: 'icon-button', title: 'Modifier', text: '✎', onclick: () => wrap.replaceChildren(labelEditor(label, () => { cardAction({ action: 'get_card' }).catch(() => {}); list(); })) }))),
+          el('button', { type: 'button', class: 'card-label label-wide', lc: label.color, text: label.name, onclick: () => cardAction({ action: 'toggle_card_label', label_id: label.id }).then(list).catch(() => {}) }),
+          el('button', { type: 'button', class: 'icon-button', title: 'Modifier', icon: 'pencil', onclick: () => wrap.replaceChildren(labelEditor(label, () => { cardAction({ action: 'get_card' }).catch(() => {}); list(); })) }))),
         el('button', { type: 'button', class: 'button secondary full', text: 'Créer une étiquette', onclick: () => wrap.replaceChildren(labelEditor(null, (created) => { if (created) cardAction({ action: 'toggle_card_label', label_id: created.id }).then(list).catch(() => {}); else list(); })) }));
       list();
       return wrap;
@@ -647,26 +900,27 @@
       return el('div', { class: 'stack-form' }, el('span', { class: 'field-title', text: 'Titre' }), input, el('button', { type: 'button', class: 'button primary', text: 'Ajouter', onclick: add }));
     },
     dates: () => {
+      const start = el('input', { type: 'date', value: card.start_date || '' });
       const input = el('input', { type: 'date', value: card.due_date || '' });
-      return el('div', { class: 'stack-form' }, el('span', { class: 'field-title', text: 'Date d’échéance' }), input,
-        el('button', { type: 'button', class: 'button primary', text: 'Enregistrer', onclick: () => cardAction({ action: 'update_card', due_date: input.value }).then(closePopover).catch(() => {}) }),
-        card.due_date ? el('button', { type: 'button', class: 'button secondary', text: 'Retirer', onclick: () => cardAction({ action: 'update_card', due_date: '' }).then(closePopover).catch(() => {}) }) : null);
+      return el('div', { class: 'stack-form' }, el('label', {}, 'Début (facultatif)', start), el('label', {}, 'Échéance', input),
+        el('button', { type: 'button', class: 'button primary', text: 'Enregistrer', onclick: () => cardAction({ action: 'update_card', start_date: start.value, due_date: input.value }).then(closePopover).catch(() => {}) }),
+        card.due_date || card.start_date ? el('button', { type: 'button', class: 'button secondary', text: 'Retirer', onclick: () => cardAction({ action: 'update_card', start_date: '', due_date: '' }).then(closePopover).catch(() => {}) }) : null);
     },
-    add: () => el('div', { class: 'pop-list' }, [['labels', '🏷 Étiquettes'], ['dates', '◷ Dates'], ['checklist', '☑ Checklist'], ['members', '♙ Membres'], ['cover', '🖼 Couverture']].map(([name, text]) => el('button', { type: 'button', class: 'pop-row', text, onclick: () => showPopover(name) })),
-      el('label', { class: 'pop-row' }, '📎 Pièce jointe', el('input', { type: 'file', multiple: true, hidden: true, onchange: (event) => { uploadFiles([...event.target.files]); closePopover(); } }))),
+    add: () => el('div', { class: 'pop-list' }, [['labels', 'label', 'Étiquettes'], ['dates', 'date', 'Dates'], ['checklist', 'checklist', 'Checklist'], ['members', 'person', 'Membres'], ['cover', 'image', 'Couverture']].map(([name, sign, text]) => el('button', { type: 'button', class: 'pop-row', icon: sign, text, onclick: () => showPopover(name) })),
+      el('label', { class: 'pop-row', icon: 'clip' }, 'Pièce jointe', el('input', { type: 'file', multiple: true, hidden: true, onchange: (event) => { uploadFiles([...event.target.files]); closePopover(); } }))),
     more: () => el('div', { class: 'pop-list' },
-      el('button', { type: 'button', class: 'pop-row', 'data-need': 'create_cards', text: '⧉ Copier la carte', onclick: () => showPopover('copy') }),
-      el('button', { type: 'button', class: 'pop-row', text: '🔗 Copier le lien', onclick: () => { copyLink(); closePopover(); } }),
-      card.archived ? el('button', { type: 'button', class: 'pop-row', 'data-need': 'edit_cards', text: '↺ Restaurer', onclick: () => cardAction({ action: 'restore_card' }).then(() => location.reload()).catch(() => {}) })
-        : el('button', { type: 'button', class: 'pop-row', 'data-need': 'edit_cards', text: '▣ Archiver', onclick: () => { closePopover(); archiveCard(); } }),
-      el('button', { type: 'button', class: 'pop-row cd-danger', 'data-need': 'delete_cards', text: '✕ Supprimer', onclick: () => { closePopover(); deleteCard(); } })),
+      el('button', { type: 'button', class: 'pop-row', 'data-need': 'create_cards', icon: 'copy', text: 'Copier la carte', onclick: () => showPopover('copy') }),
+      el('button', { type: 'button', class: 'pop-row', icon: 'link', text: 'Copier le lien', onclick: () => { copyLink(); closePopover(); } }),
+      card.archived ? el('button', { type: 'button', class: 'pop-row', 'data-need': 'edit_cards', icon: 'restore', text: 'Restaurer', onclick: () => cardAction({ action: 'restore_card' }).then(closePopover).catch(() => {}) })
+        : el('button', { type: 'button', class: 'pop-row', 'data-need': 'edit_cards', icon: 'archive', text: 'Archiver', onclick: () => { closePopover(); archiveCard(); } }),
+      el('button', { type: 'button', class: 'pop-row cd-danger', 'data-need': 'delete_cards', icon: 'trash', text: 'Supprimer', onclick: () => { closePopover(); deleteCard(); } })),
     cover: () => el('div', { class: 'stack-form' },
       card.attachments.some((item) => item.is_image) ? el('span', { class: 'field-title', text: 'Images jointes' }) : null,
       card.attachments.some((item) => item.is_image) ? el('div', { class: 'cover-images' }, card.attachments.filter((item) => item.is_image).map((item) => el('button', { type: 'button', class: `cover-image${item.id === card.cover_attachment_id ? ' selected' : ''}`, title: item.filename, onclick: () => cardAction({ action: 'set_cover_image', attachment_id: item.id }).then(closePopover).catch(() => {}) }, el('img', { src: item.url, alt: item.filename })))) : null,
       el('label', { class: 'button secondary' }, 'Envoyer une image', el('input', { type: 'file', accept: 'image/*', hidden: true, onchange: (event) => { uploadFiles([...event.target.files]); closePopover(); } })),
       card.cover_attachment_id ? el('button', { type: 'button', class: 'button secondary', text: 'Retirer l’image de couverture', onclick: () => cardAction({ action: 'set_cover_image', attachment_id: 0 }).then(closePopover).catch(() => {}) }) : null,
       el('span', { class: 'field-title', text: 'Couleurs' }),
-      el('div', { class: 'label-color-grid' }, Object.entries(labelColors).map(([key, title]) => el('button', { type: 'button', class: `label-color lc-${key}${card.cover === key ? ' selected' : ''}`, title, 'aria-label': title, onclick: () => cardAction({ action: 'update_card', cover: key }).then(closePopover).catch(() => {}) }))),
+      colorGrid(card.cover, (color, final) => { if (final) cardAction({ action: 'update_card', cover: color }).then(closePopover).catch(() => {}); }),
       card.cover ? el('button', { type: 'button', class: 'button secondary', text: 'Retirer la couverture', onclick: () => cardAction({ action: 'update_card', cover: '' }).then(closePopover).catch(() => {}) }) : null),
     copy: () => {
       const input = el('textarea', { rows: '2', maxlength: '160' });
@@ -682,7 +936,8 @@
   };
   const popoverTitles = { move: 'Déplacer la carte', add: 'Ajouter à la carte', more: 'Actions', members: 'Membres', labels: 'Étiquettes', checklist: 'Ajouter une checklist', dates: 'Dates', cover: 'Couverture', copy: 'Copier la carte' };
   let popoverAnchor = null;
-  const showPopover = (name, anchor = popoverAnchor) => { if (!card || !anchor) return; popoverAnchor = anchor; openPopover(anchor, popoverTitles[name], popovers[name]()); };
+  let popoverName = '';
+  const showPopover = (name, anchor = popoverAnchor) => { if (!card || !anchor) return; popoverAnchor = anchor; popoverName = name; openPopover(anchor, popoverTitles[name], popovers[name]()); };
   cardModal.addEventListener('click', (event) => {
     const trigger = event.target.closest('[data-pop]');
     if (!trigger) return;
@@ -703,24 +958,24 @@
     closeQuick();
     const rect = front.getBoundingClientRect();
     const title = el('textarea', { class: 'quick-title', maxlength: '160' });
-    title.value = $('.card-title', front)?.textContent.replace(/^✓/, '').trim() || '';
+    title.value = $('.card-title', front)?.textContent.trim() || '';
     const save = async () => {
       const value = title.value.trim();
       if (!value) return;
       try { const data = await api({ action: 'update_card', task_id: front.dataset.id, title: value }); applyCard(data); closeQuick(); } catch (error) { toast(error.message); }
     };
     title.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); save(); } if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeQuick(); } });
-    const item = (icon, text, onclick) => el('button', { type: 'button', class: 'quick-item', onclick }, el('span', { class: 'quick-icon', text: icon }), text);
+    const item = (sign, text, onclick) => el('button', { type: 'button', class: 'quick-item', onclick }, el('span', { class: 'quick-icon', icon: sign }), text);
     const menu = el('div', { class: 'quick-menu' },
-      item('▭', 'Ouvrir la carte', () => openFromQuick(front)),
-      item('🏷', 'Modifier les étiquettes', () => openFromQuick(front, 'labels')),
-      item('♙', 'Modifier les membres', () => openFromQuick(front, 'members')),
-      item('🖼', 'Modifier la couverture', () => openFromQuick(front, 'cover')),
-      item('◷', 'Modifier les dates', () => openFromQuick(front, 'dates')),
-      item('→', 'Déplacer', () => openFromQuick(front, 'move')),
-      item('⧉', 'Copier la carte', () => openFromQuick(front, 'copy')),
-      item('🔗', 'Copier le lien', async () => { const link = `${location.origin}${location.pathname}${location.search}#card-${front.dataset.id}`; try { await navigator.clipboard.writeText(link); toast2('Lien copié.'); } catch (error) { window.prompt('Copiez le lien de la carte :', link); } closeQuick(); }),
-      item('▣', 'Archiver', async () => { try { const data = await api({ action: 'archive_card', task_id: front.dataset.id }); applyCard(data); closeQuick(); toast2('Carte archivée.'); } catch (error) { toast(error.message); } }));
+      item('card', 'Ouvrir la carte', () => openFromQuick(front)),
+      item('label', 'Modifier les étiquettes', () => openFromQuick(front, 'labels')),
+      item('person', 'Modifier les membres', () => openFromQuick(front, 'members')),
+      item('image', 'Modifier la couverture', () => openFromQuick(front, 'cover')),
+      item('date', 'Modifier les dates', () => openFromQuick(front, 'dates')),
+      item('next', 'Déplacer', () => openFromQuick(front, 'move')),
+      item('copy', 'Copier la carte', () => openFromQuick(front, 'copy')),
+      item('link', 'Copier le lien', async () => { const link = `${location.origin}${location.pathname}${location.search}#card-${front.dataset.id}`; try { await navigator.clipboard.writeText(link); toast2('Lien copié.'); } catch (error) { window.prompt('Copiez le lien de la carte :', link); } closeQuick(); }),
+      item('archive', 'Archiver', async () => { try { const data = await api({ action: 'archive_card', task_id: front.dataset.id }); applyCard(data); closeQuick(); toast2('Carte archivée.'); } catch (error) { toast(error.message); } }));
     const editor = el('div', { class: 'quick-editor' }, el('div', { class: 'quick-card' }, title), el('button', { type: 'button', class: 'button primary', text: 'Enregistrer', onclick: save }));
     quick = el('div', { class: 'quick-backdrop', onmousedown: (event) => { if (event.target === quick) closeQuick(); } }, editor, menu);
     document.body.appendChild(quick);
@@ -729,8 +984,11 @@
     editor.style.top = `${Math.min(rect.top, window.innerHeight - 160)}px`;
     editor.style.width = `${width}px`;
     const menuLeft = rect.left + width + 8 + 220 < window.innerWidth ? rect.left + width + 8 : Math.max(8, rect.left - 228);
-    menu.style.left = `${menuLeft}px`;
-    menu.style.top = `${Math.max(8, Math.min(rect.top, window.innerHeight - menu.offsetHeight - 8))}px`;
+    const narrow = window.innerWidth < width + 244;
+    menu.style.left = `${narrow ? editor.offsetLeft : menuLeft}px`;
+    // Pas de place à côté de la carte (téléphone) : le menu passe dessous.
+    if (narrow) editor.style.top = `${Math.max(8, Math.min(rect.top, window.innerHeight - editor.offsetHeight - menu.offsetHeight - 16))}px`;
+    menu.style.top = `${narrow ? editor.offsetTop + editor.offsetHeight + 8 : Math.max(8, Math.min(rect.top, window.innerHeight - menu.offsetHeight - 8))}px`;
     title.focus(); title.select();
   };
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && quick) { event.preventDefault(); event.stopPropagation(); closeQuick(); } }, true);
@@ -774,7 +1032,7 @@
     list: () => ['n’importe quelle liste', boardData.lists.map((l) => [l.id, l.name])],
     label: () => ['n’importe quelle étiquette', boardData.labels.map((l) => [l.id, labelText(l)])],
     member: () => ['n’importe quel membre', boardData.members.map((m) => [m.id, m.name])],
-    button: () => ['n’importe quel bouton', cardButtons().map((b) => [b.id, `⚡ ${b.name}`])],
+    button: () => ['n’importe quel bouton', cardButtons().map((b) => [b.id, b.name])],
   };
   const ruleText = (rule) => {
     let text = triggers[rule.trigger_type] || '';
@@ -806,22 +1064,22 @@
       if (['add_button', 'remove_button'].includes(action.type)) {
         const buttons = cardButtons();
         fields.push(buttons.length
-          ? el('select', { 'data-param': 'button_id', 'aria-label': 'Bouton' }, options(buttons.map((b) => [b.id, `⚡ ${b.name}`]), action.button_id))
+          ? el('select', { 'data-param': 'button_id', 'aria-label': 'Bouton' }, options(buttons.map((b) => [b.id, b.name]), action.button_id))
           : el('span', { class: 'auto-hint', text: 'Créez d’abord un bouton dans l’onglet « Boutons de carte ».' }));
       }
       params.replaceChildren(...fields);
     };
     type.addEventListener('change', renderParams);
     renderParams();
-    const handle = el('span', { class: 'auto-step auto-drag', title: 'Glisser pour déplacer', 'aria-hidden': 'true', text: '⋮⋮' });
+    const handle = el('span', { class: 'auto-step auto-drag', title: 'Glisser pour déplacer', 'aria-hidden': 'true', icon: 'grip' });
     const moveBy = (dir) => {
       const sibling = dir < 0 ? row.previousElementSibling : row.nextElementSibling;
       if (sibling) sibling.insertAdjacentElement(dir < 0 ? 'beforebegin' : 'afterend', row);
     };
     const row = el('div', { class: 'auto-action-row' }, handle, type, params,
-      el('button', { type: 'button', class: 'icon-button auto-move', 'aria-label': 'Monter cette action', title: 'Monter', text: '↑', onclick: () => moveBy(-1) }),
-      el('button', { type: 'button', class: 'icon-button auto-move', 'aria-label': 'Descendre cette action', title: 'Descendre', text: '↓', onclick: () => moveBy(1) }),
-      el('button', { type: 'button', class: 'icon-button', 'aria-label': 'Retirer cette action', text: '×', onclick: () => { row.remove(); onRemove?.(); } }));
+      el('button', { type: 'button', class: 'icon-button auto-move', 'aria-label': 'Monter cette action', title: 'Monter', icon: 'up', onclick: () => moveBy(-1) }),
+      el('button', { type: 'button', class: 'icon-button auto-move', 'aria-label': 'Descendre cette action', title: 'Descendre', icon: 'low', onclick: () => moveBy(1) }),
+      el('button', { type: 'button', class: 'icon-button', 'aria-label': 'Retirer cette action', icon: 'close', onclick: () => { row.remove(); onRemove?.(); } }));
     // Only the handle starts a drag, so selects and inputs stay usable.
     handle.addEventListener('pointerdown', () => { row.draggable = true; });
     row.addEventListener('dragstart', (event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', ''); row.classList.add('is-dragging'); });
@@ -840,7 +1098,7 @@
   };
   const renderAutoEditor = () => {
     const box = $('[data-auto-editor]', autoModal);
-    if (!autoEditing) { box.replaceChildren(el('button', { type: 'button', class: 'button primary', text: autoTab === 'rule' ? '＋ Créer une règle' : '＋ Créer un bouton', onclick: () => openAutoEditor() })); return; }
+    if (!autoEditing) { box.replaceChildren(el('button', { type: 'button', class: 'button primary', icon: 'plus', text: autoTab === 'rule' ? 'Créer une règle' : 'Créer un bouton', onclick: () => openAutoEditor() })); return; }
     const isRule = autoEditing.kind === 'rule';
     const name = el('input', { value: autoEditing.name || '', maxlength: '100', placeholder: isRule ? 'Nom (facultatif)' : 'Nom du bouton, ex. « Prêt pour revue »' });
     const trigger = el('select', { 'aria-label': 'Déclencheur' }, options(Object.entries(triggers), autoEditing.trigger_type));
@@ -878,7 +1136,7 @@
       isRule ? null : el('label', { class: 'auto-check' }, membersOnly, 'Réservé aux membres de la carte (les autres le voient grisé)'),
       isRule ? el('div', { class: 'auto-block' }, el('span', { class: 'field-title', text: 'Déclencheur' }), el('div', { class: 'auto-trigger' }, el('span', { text: 'Quand' }), person, trigger, target)) : null,
       el('div', { class: 'auto-block' }, el('span', { class: 'field-title', text: 'Actions (exécutées dans l’ordre)' }), isRule ? null : el('span', { class: 'auto-hint', text: 'Facultatif : un bouton sans action peut lancer des règles différentes selon la personne qui appuie.' }), actionsBox,
-        el('button', { type: 'button', class: 'button secondary', text: '＋ Ajouter une action', onclick: () => actionsBox.appendChild(actionRow({ type: 'add_label' })) })),
+        el('button', { type: 'button', class: 'button secondary', icon: 'plus', text: 'Ajouter une action', onclick: () => actionsBox.appendChild(actionRow({ type: 'add_label' })) })),
       el('div', { class: 'modal-actions' }, el('button', { type: 'button', class: 'button secondary', text: 'Annuler', onclick: () => { autoEditing = null; renderAutomations(); } }), el('button', { type: 'submit', class: 'button primary', text: 'Enregistrer' }))));
   };
   const renderAutomations = () => {
@@ -890,7 +1148,7 @@
       : 'Un bouton de carte apparaît dans chaque fiche de carte et lance plusieurs actions en un clic.';
     const items = boardData.automations.filter((item) => item.kind === autoTab);
     $('[data-auto-list]', autoModal).replaceChildren(...(items.length ? items.map((item) => el('div', { class: `auto-item${item.enabled ? '' : ' is-disabled'}` },
-      el('div', { class: 'auto-item-text' }, el('b', { text: item.kind === 'rule' ? item.name || ruleText(item) : `⚡ ${item.name}${item.only_added ? ' (seulement sur les cartes où une règle l’ajoute)' : ''}${item.members_only ? ' 🔒 membres de la carte' : ''}` }),
+      el('div', { class: 'auto-item-text' }, el('b', { icon: item.kind === 'rule' ? null : item.members_only ? 'lock' : 'bolt', text: item.kind === 'rule' ? item.name || ruleText(item) : `${item.name}${item.only_added ? ' (seulement sur les cartes où une règle l’ajoute)' : ''}${item.members_only ? ' (membres de la carte)' : ''}` }),
         item.kind === 'rule' && item.name ? el('span', { class: 'auto-when', text: ruleText(item) }) : null,
         el('span', { text: item.actions.map(actionText).join(', puis ') || 'Aucune action propre : lance seulement les règles liées' })),
       el('div', { class: 'auto-item-actions' },
@@ -911,7 +1169,7 @@
     if (!box) return;
     const buttons = boardData.automations.filter((item) => item.kind === 'card_button' && item.enabled && !(data.hidden_buttons || []).includes(item.id) && (!item.only_added || (data.buttons || []).includes(item.id)));
     box.hidden = !buttons.length || data.archived;
-    box.replaceChildren(el('span', { class: 'field-title', text: 'Boutons' }), el('div', { class: 'cd-chips' }, buttons.map((button) => el('button', { type: 'button', class: 'cd-chip-button cd-auto-button', disabled: button.members_only && !data.me_member, title: button.members_only && !data.me_member ? 'Réservé aux membres de la carte' : button.actions.map(actionText).join(', puis ') || button.name, text: `${button.members_only ? '🔒' : '⚡'} ${button.name}`, onclick: () => cardAction({ action: 'run_card_button', automation_id: button.id }).then(() => toast2(`« ${button.name} » exécuté.`)).catch(() => {}) }))));
+    box.replaceChildren(el('span', { class: 'field-title', text: 'Boutons' }), el('div', { class: 'cd-chips' }, buttons.map((button) => el('button', { type: 'button', class: 'cd-chip-button cd-auto-button', disabled: button.members_only && !data.me_member, title: button.members_only && !data.me_member ? 'Réservé aux membres de la carte' : button.actions.map(actionText).join(', puis ') || button.name, icon: button.members_only ? 'lock' : 'bolt', text: button.name, onclick: () => cardAction({ action: 'run_card_button', automation_id: button.id }).then(() => toast2(`« ${button.name} » exécuté.`)).catch(() => {}) }))));
   }
 
   /* ---------- Création rapide d'une carte ---------- */
@@ -960,6 +1218,7 @@
 
     /* Renommer la liste */
     const titleInput = $('[data-list-rename]', list);
+    titleInput.readOnly = denied('manage_lists');
     titleInput.dataset.saved = titleInput.value;
     titleInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') { event.preventDefault(); titleInput.blur(); }
@@ -983,6 +1242,17 @@
         listOptions(list.dataset.listId).forEach((option) => option.remove());
         toast2('Liste archivée. Retrouvez-la dans Menu du tableau, Éléments archivés.');
       }).catch(() => {});
+    });
+    $('[data-color-list]', list)?.addEventListener('click', () => {
+      closeMenus();
+      const current = list.style.getPropertyValue('--list-color').trim();
+      const save = (color) => {
+        paintList(list, color);
+        apiOrReload({ action: 'color_list', list_id: list.dataset.listId, color }).then(() => { const item = boardData.lists.find((entry) => String(entry.id) === list.dataset.listId); if (item) item.color = color; if (isGantt()) renderGantt(); }).catch(() => {});
+      };
+      openPopover($('.list-menu-button', list), 'Couleur de la liste', el('div', { class: 'stack-form' },
+        colorGrid(current, (color, final) => { const hex = isHex(color) ? color : labelHex(color); if (final) save(hex); else paintList(list, hex); }),
+        current ? el('button', { type: 'button', class: 'button secondary', text: 'Retirer la couleur', onclick: () => { save(''); closePopover(); } }) : null));
     });
     $('[data-delete-list]', list)?.addEventListener('click', () => {
       closeMenus();
@@ -1208,4 +1478,162 @@
   });
   document.addEventListener('pointermove', (event) => { if (pan) canvas.scrollLeft = pan.scroll - (event.clientX - pan.x); });
   document.addEventListener('pointerup', () => { pan = null; canvas.classList.remove('is-panning'); });
+
+  /* ---------- Mise à jour en direct ---------- */
+  // Le serveur est interrogé souvent, mais répond vide (204) si rien n’a changé. Une connexion gardée ouverte
+  // occuperait un processus PHP par personne : cinq personnes suffiraient à bloquer un serveur réglé par défaut.
+  const LIVE_DELAY = 1500;
+  let revision = board.dataset.rev;
+  let waiting = null; // page reçue dont une partie attend que la personne ait fini de saisir
+  let liveTimer = 0;
+  let checking = false;
+
+  const syncRegion = (region, page) => {
+    const fresh = $(`[data-live="${region.dataset.live}"]`, page);
+    if (!fresh || fresh.innerHTML === region.innerHTML) return true;
+    if (region.contains(document.activeElement) && document.activeElement.matches('input, select, textarea')) return false;
+    const kept = checkedFilters(region);
+    region.replaceChildren(...document.importNode(fresh, true).childNodes);
+    if (region.dataset.live === 'filter-members') restoreFilters(region, kept);
+    return true;
+  };
+  // Une carte telle que le serveur l’a envoyée, sans ce que cette page y a ajouté.
+  const serverHtml = (front) => { const copy = front.cloneNode(true); $('.card-buttons', copy)?.remove(); copy.removeAttribute('hidden'); return copy.outerHTML; };
+  const placeAt = (parent, node, index) => { if (parent.children[index] !== node) parent.insertBefore(node, parent.children[index] || null); };
+
+  const syncListColor = (list, fresh) => { const color = fresh.style.getPropertyValue('--list-color').trim(); if (list.style.getPropertyValue('--list-color').trim() !== color) paintList(list, color); };
+  const syncLists = (page) => {
+    let complete = true;
+    const freshLists = $$('[data-list]', page);
+    const ids = freshLists.map((list) => list.dataset.listId);
+    const lists = freshLists.map((freshList) => {
+      let list = $(`[data-list][data-list-id="${freshList.dataset.listId}"]`, canvas);
+      if (!list) {
+        list = document.importNode(freshList, true);
+        $('[data-list-cards]', list).replaceChildren();
+        bindList(list); bindMenus(list);
+      }
+      syncListColor(list, freshList);
+      const input = $('[data-list-rename]', list);
+      const name = $('[data-list-rename]', freshList).value;
+      if (name !== input.dataset.saved) {
+        if (document.activeElement === input) complete = false;
+        else { input.value = name; input.dataset.saved = name; }
+      }
+      return list;
+    });
+    lists.forEach((list, index) => placeAt(canvas, list, index));
+    const kept = new Set();
+    freshLists.forEach((freshList, index) => {
+      const cards = $('[data-list-cards]', lists[index]);
+      $$('[data-card]', freshList).forEach((freshCard, position) => {
+        let front = $(`#${freshCard.id}`, canvas);
+        if (!front || serverHtml(front) !== freshCard.outerHTML) {
+          const fresh = document.importNode(freshCard, true);
+          decorateCard(fresh);
+          const focused = front && document.activeElement === front;
+          front?.replaceWith(fresh);
+          front = fresh;
+          if (focused) front.focus();
+        }
+        placeAt(cards, front, position);
+        kept.add(front);
+      });
+    });
+    $$('[data-card]', canvas).forEach((front) => { if (!kept.has(front)) front.remove(); });
+    $$('[data-list]', canvas).forEach((list) => { if (!ids.includes(list.dataset.listId)) list.remove(); });
+    const select = cd('list');
+    const freshOptions = $('[data-cd-list]', page);
+    if ($$('option', select).map((o) => o.value + o.text).join('\n') !== $$('option', freshOptions).map((o) => o.value + o.text).join('\n')) {
+      const value = select.value;
+      select.replaceChildren(...document.importNode(freshOptions, true).childNodes);
+      select.value = value;
+    }
+    return complete;
+  };
+
+  const syncBoardData = (page) => {
+    const before = JSON.stringify(boardData);
+    const fresh = JSON.parse($('#boardData', page).textContent);
+    Object.assign(boardData, fresh);
+    if (JSON.stringify(boardData) === before) return;
+    renderFilterLabels();
+    if (boardLabelsEditor && !$('.label-editor', boardLabelsEditor)) renderBoardLabels();
+    // Une règle en cours de saisie n’est pas redessinée : elle le sera à l’enregistrement ou à l’annulation.
+    if (autoEditing) decorateCards(); else renderAutomations();
+    if (card) renderCard(card); // ses étiquettes et ses membres viennent du tableau
+  };
+
+  const syncSettings = (page) => {
+    const modal = document.getElementById('boardSettingsModal');
+    const fresh = $('#boardSettingsModal', page);
+    if (!modal || !fresh) return true;
+    if (!modal.hidden) return false;
+    ['input[name="name"]', 'textarea[name="description"]'].forEach((selector) => { $(selector, modal).value = $(selector, fresh).value; });
+    $('[data-color-picker]', modal).dispatchEvent(new CustomEvent('atlas:color', { detail: $('[data-color-input]', fresh).value }));
+    return true;
+  };
+
+  const syncColor = (page) => {
+    ['--board-color', '--board-ink'].forEach((name) => document.body.style.setProperty(name, page.body.style.getPropertyValue(name)));
+    repairStyles();
+    document.title = page.title;
+  };
+
+  // La fiche ouverte est relue à part : la page du tableau n’a pas les commentaires ni les checklists.
+  const syncCard = async (page) => {
+    if (cardModal.hidden || !card) return;
+    const { id } = card;
+    if (!$(`#card-${id}`, page)) { closeCard(); toast('Cette carte a été supprimée.'); return; }
+    const count = writes.count;
+    const data = await api({ action: 'get_card', task_id: id });
+    if (!card || card.id !== id) return;
+    if (count !== writes.count) { revision = ''; return; }
+    if (JSON.stringify(data.card) === JSON.stringify(card)) return;
+    if (!descriptionEditor.hidden && data.card.description !== card.description) toast('Une autre personne vient de modifier cette description. Enregistrer la vôtre remplacera la sienne.');
+    renderCard(data.card);
+    if (!popover.hidden && ['members', 'labels'].includes(popoverName) && !$('.label-editor', popover)) showPopover(popoverName);
+  };
+
+  const applyPage = (page) => {
+    syncBoardData(page);
+    ganttCards = JSON.parse($('#ganttData', page).textContent);
+    const results = [syncLists(page), syncSettings(page), ...$$('[data-live]').map((region) => syncRegion(region, page))];
+    syncColor(page);
+    refreshCounts();
+    applyFilters();
+    waiting = results.includes(false) ? { page, count: writes.count } : null;
+  };
+
+  const isTyping = () => { const field = document.activeElement; return Boolean(field?.matches('input, textarea') && field.value) || !descriptionEditor.hidden; };
+  const checkBoard = async () => {
+    if (checking || document.hidden || drag || writes.pending) return;
+    checking = true;
+    try {
+      const { count } = writes;
+      const response = await fetch(`${location.pathname}?${new URLSearchParams({ project: projectId, rev: revision })}`, { credentials: 'same-origin', redirect: 'manual', headers: { 'X-Requested-With': 'fetch' } });
+      // Session expirée, tableau supprimé ou accès retiré : la page rechargée dit pourquoi, sans couper une saisie.
+      if (response.type === 'opaqueredirect' || response.headers.get('X-Atlas-Board') === 'closed') { if (!isTyping()) location.reload(); return; }
+      const html = response.status === 200 ? await response.text() : '';
+      if (drag || writes.pending || count !== writes.count) return;
+      if (html) {
+        const page = new DOMParser().parseFromString(html, 'text/html');
+        const fresh = $('[data-board]', page);
+        if (!fresh) return;
+        // Droits changés : trop de boutons en dépendent, la page est rechargée.
+        if (page.body.dataset.deny !== document.body.dataset.deny || Boolean($('#memberModal', page)) !== Boolean($('#memberModal'))) { if (!isTyping()) location.reload(); return; }
+        revision = fresh.dataset.rev;
+        applyPage(page);
+        await syncCard(page);
+      } else if (waiting) {
+        if (waiting.count === writes.count) applyPage(waiting.page); else { waiting = null; revision = ''; }
+      }
+    } catch (error) { /* hors ligne : nouvel essai au prochain passage */ } finally { checking = false; }
+  };
+  renderGantt();
+  const liveLoop = async () => { clearTimeout(liveTimer); await checkBoard(); clearTimeout(liveTimer); liveTimer = setTimeout(liveLoop, LIVE_DELAY); };
+  // Après une action de cette page : affiche tout de suite ses autres effets (automatisations, archives, étiquettes…).
+  writes.done = () => { clearTimeout(liveTimer); liveTimer = setTimeout(liveLoop, 50); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) liveLoop(); });
+  liveTimer = setTimeout(liveLoop, LIVE_DELAY);
 })();

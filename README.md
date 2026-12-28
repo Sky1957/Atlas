@@ -21,11 +21,14 @@ Atlas est une application web de suivi de projet : des tableaux, des listes et d
 - Pièces jointes (10 Mo maximum par fichier) et image de couverture.
 - Recherche, filtres, menu rapide au clic droit, glisser-déposer à la souris et au doigt.
 - Un tableau blanc sans limite de taille par tableau.
+- Diagramme de Gantt par tableau, sur douze mois : les cartes sont les tâches, les éléments de checklist sont les sous-tâches. Personne, début et fin se modifient dans le diagramme ; le statut en est déduit.
+- Mise à jour en direct : ce que fait une personne apparaît en deux secondes environ chez toutes celles qui ont le tableau ouvert, sans recharger la page. Rien à régler sur le serveur.
 
 **Automatisation et notifications**
 - Règles du type « quand Léa appuie sur le bouton Je prends, ajouter l’étiquette Léa », pour une personne précise ou pour tout le monde. Une trentaine d’interactions possibles : boutons, cartes, étiquettes, membres, échéances, checklists, commentaires, pièces jointes.
 - Boutons de carte qui lancent plusieurs actions d’un clic.
 - Cloche de notifications : mentions, affectations, échéances proches.
+- Utilisable sur téléphone, tablette et ordinateur.
 - Envoi des tableaux et de l’activité vers un salon Discord.
 
 **Équipe et administration**
@@ -34,7 +37,8 @@ Atlas est une application web de suivi de projet : des tableaux, des listes et d
 - Comptes à créer, désactiver ou supprimer, avec transfert de leurs tableaux et cartes.
 - Statistiques, journal d’audit exportable en CSV, entretien de la base.
 - Mises à jour depuis GitHub en un clic.
-- Neuf thèmes, clairs et sombres, au choix dans le profil.
+- Dix thèmes, clairs et sombres, et un éditeur dans le profil pour créer le sien avec cinq couleurs. Le thème suit le compte sur tous ses appareils.
+- Couleur libre pour les étiquettes, couvertures, listes, tableaux, espaces, barres du Gantt et dessins du tableau blanc. Le texte posé dessus passe seul en clair ou en foncé pour rester lisible.
 
 ## Installer sur un serveur
 
@@ -145,8 +149,6 @@ Créez `data/local.php` pour les réglages de cette installation. Les mises à j
 const DB_PATH = '/var/lib/atlas/atlas.sqlite';
 ```
 
-La page d’aide se personnalise dans `help.php`, que les mises à jour ne remplacent pas non plus.
-
 ## E-mails et A2F
 
 ### Régler l’envoi d’e-mails
@@ -178,7 +180,7 @@ const DISABLE_2FA = true;
 1. Dans Discord, ouvrez les paramètres du salon, puis `Intégrations > Webhooks > Nouveau webhook`, et copiez son URL.
 2. Dans Atlas, ouvrez `Panel admin > Discord`, collez l’URL et cochez les tableaux à montrer.
 
-Atlas publie un message par tableau, qu’il modifie à chaque changement, ainsi que l’activité et un rappel quotidien des échéances. Le rappel part quand quelqu’un ouvre Atlas dans la journée. Discord ne peut pas modifier Atlas.
+Atlas publie un message par tableau, qu’il modifie à chaque changement, ainsi que l’activité et un rappel quotidien des échéances (cartes et sous-tâches). Les changements qui se suivent sur une même carte complètent le même message pendant cinq minutes ; un commentaire ouvre toujours un nouveau message. Le rappel part quand quelqu’un ouvre Atlas dans la journée. Discord ne peut pas modifier Atlas.
 
 L’URL du webhook est un secret : toute personne qui l’a peut écrire dans le salon.
 
@@ -221,8 +223,9 @@ Le dossier `data/` contient la base, les pièces jointes, les mots de passe de c
 
 ## Organisation des fichiers
 
-- À la racine : `index.php` (les tableaux), `router.php` (les adresses), `config.php` (les réglages), `db.php` (la base), `functions.php` (fonctions communes, comptes et droits), `update.php` (les mises à jour) et `help.php` (la page d’aide).
-- Dans `app/` : `account.php` (connexion, déconnexion, profil), `action.php` (les modifications), `admin.php`, `attachment.php`, `discord.php`, `install.php`, `mail.php` (SMTP), `twofa.php` (codes et A2F) et `whiteboard.php`. Ces pages s’ouvrent seulement par `router.php`.
+- À la racine : `index.php` (les tableaux), `router.php` (les adresses), `config.php` (les réglages), `db.php` (la base), `functions.php` (fonctions communes, comptes et droits) et `update.php` (les mises à jour).
+- Dans `assets/` : `app.css`, `app.js`, `whiteboard.js` et `icons.svg` (les icônes, dessinées pour Atlas).
+- Dans `app/` : `account.php` (connexion, déconnexion, profil), `action.php` (les modifications), `admin.php`, `attachment.php`, `discord.php`, `install.php`, `mail.php` (SMTP), `theme.php` (thèmes et couleurs), `twofa.php` (codes et A2F) et `whiteboard.php`. Ces pages s’ouvrent seulement par `router.php`.
 
 ## Dépannage
 

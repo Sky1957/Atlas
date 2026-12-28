@@ -9,7 +9,8 @@ require_once __DIR__ . '/../functions.php';
 defined('DISCORD_API') || define('DISCORD_API', 'https://discord.com/api/v10');
 const DISCORD_FILE_PREFIX = "<?php exit; ?>\n";
 const DISCORD_CALLS_PER_FLUSH = 5;
-const DISCORD_READ_ACTIONS = ['read_notifications', 'get_card', 'get_whiteboard', 'save_whiteboard', 'upload_whiteboard_image', 'toggle_star', 'toggle_theme', 'switch_workspace', ...TWOFA_ACTIONS];
+const DISCORD_GROUP_SECONDS = 300;
+const DISCORD_READ_ACTIONS = ['read_notifications', 'get_card', 'get_whiteboard', 'save_whiteboard', 'upload_whiteboard_image', 'toggle_star', 'toggle_theme', 'save_theme', 'color_workspace', 'switch_workspace', ...TWOFA_ACTIONS];
 
 /* ---------- Réglages et état ---------- */
 function discord_path(): string
@@ -123,45 +124,72 @@ function discord_color(?string $color): int
     return (int)hexdec(substr(display_color($color), 1));
 }
 
-function discord_card_line(array $task, array $names): string
+function discord_card_link(array $state, int $projectId, int $taskId, string $title, int $max): string
+{
+    $card = '**' . discord_text($title, $max) . '**';
+    $url = $taskId ? discord_link($state, $projectId, $taskId) : '';
+    return $url === '' ? $card : '[' . $card . '](' . $url . ')';
+}
+
+function discord_card_line(array $task, array $names, ?array $linkState): string
 {
     $due = card_due_state($task);
     $done = (int)$task['completed'] === 1;
-    $line = ($done ? '✅ ' : '• ') . discord_text((string)$task['title'], 70);
-    if ($due !== 'none') $line .= ' · ' . ($due === 'done' ? '☑' : ($due === 'overdue' && !$done ? '⚠️' : '📅')) . ' ' . format_date($task['due_date']);
-    if ((int)$task['check_total'] > 0) $line .= ' · ' . (int)$task['check_done'] . '/' . (int)$task['check_total'];
+    $line = ($done ? '✅ ' : '▫️ ') . discord_card_link($linkState ?? [], (int)$task['project_id'], (int)$task['id'], (string)$task['title'], 70);
+    if ($due !== 'none') $line .= ' · ' . ($due === 'done' ? '✅' : ($due === 'overdue' && !$done ? '⚠️' : '📅')) . ' ' . ($task['start_date'] ? format_date($task['start_date']) . ' → ' : '') . format_date($task['due_date']);
+    elseif ($task['start_date']) $line .= ' · 📅 dès le ' . format_date($task['start_date']);
+    if ((int)$task['check_total'] > 0) $line .= ' · ☑️ ' . (int)$task['check_done'] . '/' . (int)$task['check_total'];
     $members = array_intersect_key($names, array_flip($task['member_ids']));
-    if ($members) $line .= ' · ' . discord_text(implode(', ', $members), 40);
+    if ($members) $line .= ' · 👤 ' . discord_text(implode(', ', $members), 40);
     return $line;
 }
 
-// Le message d'un tableau : une colonne par liste. Discord limite un message à 25 colonnes, 1024 caractères par colonne et 6000 au total.
+// Les cartes d'une liste, coupées à $room caractères.
+function discord_list_value(array $cards, array $names, ?array $linkState, int $room, bool &$cut): string
+{
+    $value = '';
+    foreach ($cards as $position => $task) {
+        $line = discord_card_line($task, $names, $linkState) . "\n";
+        if (text_length($value . $line) > $room - 30) { $cut = true; return $value . '*… et ' . (count($cards) - $position) . ' de plus*'; }
+        $value .= $line;
+    }
+    return $value;
+}
+
+// Le message d'un tableau : son avancement, puis chaque liste qui contient des cartes.
+// Discord limite un message à 25 blocs, 1024 caractères par bloc et 6000 au total.
 function discord_board_embed(array $project, array $state): array
 {
     $projectId = (int)$project['id'];
-    $lists = project_lists($projectId);
     $names = array_column(project_members($projectId), 'name', 'id');
     $cards = [];
     foreach (project_tasks($projectId) as $task) $cards[(int)$task['list_id']][] = $task;
-    $shown = array_slice($lists, 0, count($lists) > 25 ? 24 : 25);
-    $room = min(1000, intdiv(5000, max(1, count($shown))) - 60);
+    $lists = project_lists($projectId);
+    $filled = array_values(array_filter($lists, static fn(array $list): bool => isset($cards[(int)$list['id']])));
+    $empty = array_filter($lists, static fn(array $list): bool => !isset($cards[(int)$list['id']]));
+    $shown = array_slice($filled, 0, count($filled) > 25 ? 24 : 25);
+    $room = min(950, intdiv(4500, max(1, count($shown))) - 60);
     $total = $done = 0;
-    $fields = [];
-    foreach ($lists as $index => $list) {
-        $listCards = $cards[(int)$list['id']] ?? [];
-        $total += count($listCards);
-        $done += count(array_filter($listCards, static fn(array $task): bool => (int)$task['completed'] === 1));
-        if ($index >= count($shown)) continue;
-        $value = '';
-        foreach ($listCards as $position => $task) {
-            $line = discord_card_line($task, $names) . "\n";
-            if (text_length($value . $line) > $room - 30) { $value .= '… et ' . (count($listCards) - $position) . ' de plus'; break; }
-            $value .= $line;
-        }
-        $fields[] = ['name' => text_substr($list['name'], 0, 45) . ' (' . count($listCards) . ')', 'value' => $value === '' ? '*Vide*' : $value, 'inline' => true];
+    foreach ($filled as $list) {
+        $total += count($cards[(int)$list['id']]);
+        $done += count(array_filter($cards[(int)$list['id']], static fn(array $task): bool => (int)$task['completed'] === 1));
     }
-    if (count($lists) > count($shown)) $fields[] = ['name' => '…', 'value' => (count($lists) - count($shown)) . ' autres listes', 'inline' => true];
-    $embed = ['title' => '▦ ' . discord_text($project['name'], 120), 'description' => discord_text((string)$project['description'], 250), 'color' => discord_color($project['color']), 'fields' => $fields, 'footer' => ['text' => $total . ' carte' . ($total > 1 ? 's' : '') . ' · ' . $done . ' terminée' . ($done > 1 ? 's' : '')]];
+    // Les liens prennent de la place : sans eux si une liste ne tient pas en entier.
+    foreach ([$state, null] as $linkState) {
+        $cut = false;
+        $fields = [];
+        foreach ($shown as $list) {
+            $listCards = $cards[(int)$list['id']];
+            $fields[] = ['name' => text_substr($list['name'], 0, 45) . ' · ' . count($listCards), 'value' => discord_list_value($listCards, $names, $linkState, $room, $cut), 'inline' => false];
+        }
+        if (!$cut) break;
+    }
+    if (count($filled) > count($shown)) $fields[] = ['name' => '…', 'value' => (count($filled) - count($shown)) . ' autres listes', 'inline' => false];
+    $description = discord_text((string)$project['description'], 250);
+    $steps = $total ? intdiv($done * 10, $total) : 0;
+    $progress = $total ? str_repeat('🟩', $steps) . str_repeat('⬜', 10 - $steps) . ' **' . intdiv($done * 100, $total) . ' %** · ' . $done . ' carte' . ($done > 1 ? 's' : '') . ' sur ' . $total . ' terminée' . ($done > 1 ? 's' : '') : 'Aucune carte pour l’instant.';
+    if ($empty && $total) $progress .= "\n*Listes vides : " . discord_text(implode(', ', array_column($empty, 'name')), 200) . '*';
+    $embed = ['title' => '📋 ' . discord_text($project['name'], 120), 'description' => ltrim($description . "\n\n" . $progress), 'color' => discord_color($project['color']), 'fields' => $fields, 'footer' => ['text' => 'Mis à jour']];
     if (($url = discord_link($state, $projectId)) !== '') $embed['url'] = $url;
     return $embed;
 }
@@ -180,7 +208,7 @@ function discord_new_activity(array $cursors): array
     $queries = [
         'card_events' => "SELECT e.id, e.created_at, e.text, '' AS entity_type, u.name AS author, t.id AS task_id, t.title, p.id AS project_id, p.name AS project_name, p.color FROM card_events e JOIN tasks t ON t.id = e.task_id JOIN projects p ON p.id = t.project_id LEFT JOIN users u ON u.id = e.user_id WHERE e.id > ? ORDER BY e.id LIMIT 20",
         'comments' => "SELECT c.id, c.created_at, c.body AS text, '' AS entity_type, u.name AS author, t.id AS task_id, t.title, p.id AS project_id, p.name AS project_name, p.color FROM comments c JOIN tasks t ON t.id = c.task_id JOIN projects p ON p.id = t.project_id LEFT JOIN users u ON u.id = c.user_id WHERE c.id > ? ORDER BY c.id LIMIT 20",
-        'audit_logs' => "SELECT a.id, a.created_at, a.action AS text, a.entity_type, u.name AS author, 0 AS task_id, l.name AS title, p.id AS project_id, p.name AS project_name, p.color FROM audit_logs a LEFT JOIN lists l ON a.entity_type = 'list' AND l.id = a.entity_id JOIN projects p ON p.id = CASE WHEN a.entity_type = 'list' THEN l.project_id ELSE a.entity_id END LEFT JOIN users u ON u.id = a.user_id WHERE a.id > ? AND a.entity_type IN ('list', 'project') ORDER BY a.id LIMIT 20",
+        'audit_logs' => "SELECT a.id, a.created_at, a.action AS text, a.entity_type, u.name AS author, 0 AS task_id, l.name AS title, p.id AS project_id, p.name AS project_name, p.color, p.status FROM audit_logs a LEFT JOIN lists l ON a.entity_type = 'list' AND l.id = a.entity_id JOIN projects p ON p.id = CASE WHEN a.entity_type = 'list' THEN l.project_id ELSE a.entity_id END LEFT JOIN users u ON u.id = a.user_id WHERE a.id > ? AND a.entity_type IN ('list', 'project') ORDER BY a.id LIMIT 20",
     ];
     $rows = [];
     foreach ($queries as $source => $sql) {
@@ -192,25 +220,37 @@ function discord_new_activity(array $cursors): array
     return $rows;
 }
 
-function discord_activity_line(array $row, array $state): string
+// Pictogramme d'une ligne d'activité, choisi d'après son verbe (les noms entre « » sont ignorés).
+function discord_icon(string $text): string
 {
-    $author = '**' . discord_text($row['author'] ?? 'Ancien membre', 60) . '** ';
-    if ($row['source'] === 'audit_logs') {
-        $list = ' la liste **' . discord_text((string)$row['title'], 100) . '**';
-        $texts = [
-            'list' => ['create' => 'a ajouté' . $list, 'rename' => 'a renommé une liste en **' . discord_text((string)$row['title'], 100) . '**', 'archive' => 'a archivé' . $list, 'restore' => 'a restauré' . $list],
-            'project' => ['create' => 'a créé ce tableau', 'update' => 'a modifié ce tableau', 'archive' => 'a archivé ce tableau', 'automation' => 'a modifié les automatisations', 'add_member' => 'a ajouté un membre au tableau', 'remove_member' => 'a retiré un membre du tableau'],
-        ];
-        $text = $texts[$row['entity_type']][$row['text']] ?? '';
-        return $text === '' ? '' : $author . $text;
-    }
-    $card = '**' . discord_text($row['title'], 100) . '**';
-    if (($url = discord_link($state, (int)$row['project_id'], (int)$row['task_id'])) !== '') $card = '[' . $card . '](' . $url . ')';
-    if ($row['source'] === 'comments') return $author . 'a commenté ' . $card . "\n> " . discord_text($row['text'], 250);
-    return $author . discord_text($row['text'], 250) . ' : ' . $card;
+    $text = (string)preg_replace('/« .*? »/u', '', $text);
+    foreach ([
+        '^a déplacé' => '➡️', '^a copié' => '📄', '^a supprimé' => '🗑️', 'étiquette' => '🏷️', 'le fichier' => '📎', 'couverture' => '🖼️',
+        '^a rouvert|non terminée' => '↩️', '^a (terminé|marqué)' => '✅', 'échéance|le début' => '📅',
+        '^a utilisé|automatisations' => '⚡', '^a (archivé|restauré|réactivé)' => '📦',
+        '^a (rejoint|quitté|confié)|(de|à) cette carte|personne|membre' => '👤', '^a (ajouté|créé)' => '➕',
+    ] as $pattern => $icon) if (preg_match('/' . $pattern . '/u', $text)) return $icon;
+    return '✏️';
 }
 
-// Envoie l'activité en attente. Le curseur n'avance qu'après un envoi réussi : rien n'est perdu si Discord est en panne.
+function discord_activity_line(array $row, array $state): string
+{
+    $author = ' **' . discord_text($row['author'] ?? 'Ancien membre', 60) . '** ';
+    if ($row['source'] === 'comments') return '💬' . $author . "a commenté\n> " . discord_text($row['text'], 400);
+    $text = $row['text'];
+    if ($row['source'] === 'audit_logs') {
+        $list = ' la liste « ' . $row['title'] . ' »';
+        $texts = [
+            'list' => ['create' => 'a ajouté' . $list, 'rename' => 'a renommé une liste en « ' . $row['title'] . ' »', 'move' => 'a déplacé' . $list, 'archive' => 'a archivé' . $list, 'restore' => 'a restauré' . $list],
+            'project' => ['create' => 'a créé ce tableau', 'update' => 'a modifié ce tableau', 'archive' => 'a archivé ce tableau', 'toggle_status' => $row['status'] === 'active' ? 'a réactivé ce tableau' : 'a archivé ce tableau', 'automation' => 'a modifié les automatisations', 'labels' => 'a modifié les étiquettes du tableau', 'add_member' => 'a ajouté un membre au tableau', 'remove_member' => 'a retiré un membre du tableau'],
+        ];
+        $text = $texts[$row['entity_type']][$row['text']] ?? '';
+        if ($text === '') return '';
+    }
+    return discord_icon($text) . $author . preg_replace('/« (.+?) »/u', '**$1**', discord_text($text, 300));
+}
+
+// Envoie l'activité en attente, un bloc par carte. Le curseur n'avance qu'après un envoi réussi : rien n'est perdu si Discord est en panne.
 function discord_send_activity(array &$state): void
 {
     for ($batch = 0; $batch < 3; $batch++) {
@@ -220,20 +260,30 @@ function discord_send_activity(array &$state): void
         $pending = $state['pending'] ?? [];
         $items = array_merge($pending, discord_new_activity($cursors));
         if (!$items) return;
+        $hasComment = false;
         foreach ($items as $row) {
             $projectId = (int)$row['project_id'];
+            $taskId = (int)($row['task_id'] ?? 0);
+            $key = $projectId . '-' . $taskId;
             $line = in_array($projectId, $state['excluded'], true) ? '' : ($row['line'] ?? discord_activity_line($row, $state));
             if ($line !== '') {
-                $length += text_length($line) + 1;
-                if ($length > 5000 || (!isset($embeds[$projectId]) && count($embeds) === 10)) break;
-                $embeds[$projectId] ??= ['author' => ['name' => text_substr($row['project_name'], 0, 60)], 'color' => discord_color($row['color']), 'description' => ''];
-                if (text_length($embeds[$projectId]['description'] . $line) > 3900) break;
-                $embeds[$projectId]['description'] .= $line . "\n";
+                $length += text_length($line) + 1 + (isset($embeds[$key]) ? 0 : 200);
+                if ($length > 5000 || (!isset($embeds[$key]) && count($embeds) === 10)) break;
+                if (!isset($embeds[$key])) {
+                    $embeds[$key] = ['author' => ['name' => text_substr($row['project_name'], 0, 60)], 'color' => discord_color($row['color']), 'description' => ''];
+                    if ($taskId) {
+                        $embeds[$key]['title'] = discord_text($row['title'], 120);
+                        if (($url = discord_link($state, $projectId, $taskId)) !== '') $embeds[$key]['url'] = $url;
+                    }
+                }
+                if (text_length($embeds[$key]['description'] . $line) > 3900) break;
+                $embeds[$key]['description'] .= $line . "\n";
+                $hasComment = $hasComment || ($row['source'] ?? '') === 'comments';
             }
             if (isset($row['line'])) array_shift($pending); else $cursors[$row['source']] = (int)$row['id'];
         }
         if ($embeds) {
-            discord_call($state, 'POST', '?wait=true', ['username' => APP_NAME, 'embeds' => array_values($embeds)]);
+            discord_post_activity($state, $embeds, $hasComment);
             if (discord_paused($state)) return;
         }
         $state['cursors'] = $cursors;
@@ -242,22 +292,50 @@ function discord_send_activity(array &$state): void
     }
 }
 
-// Une fois par jour : cartes en retard, à rendre aujourd'hui ou demain.
+// Plusieurs changements de suite sur une carte complètent le même message. Un commentaire ouvre toujours un nouveau message, pour qu'il se voie.
+function discord_post_activity(array &$state, array $embeds, bool $hasComment): void
+{
+    $key = count($embeds) === 1 ? (string)array_key_first($embeds) : '';
+    $last = $state['last'] ?? null;
+    if ($key !== '' && !$hasComment && $last && $last['key'] === $key && time() - $last['at'] < DISCORD_GROUP_SECONDS) {
+        $merged = $embeds[$key];
+        foreach (explode("\n", rtrim($merged['description'])) as $line) if (!str_ends_with("\n" . $last['text'], "\n" . $line . "\n")) $last['text'] .= $line . "\n";
+        $merged['description'] = $last['text'];
+        if (text_length($last['text']) < 1500) {
+            $status = discord_call($state, 'PATCH', '/messages/' . rawurlencode($last['id']), ['embeds' => [$merged + ['timestamp' => gmdate('c')]]]);
+            if ($status !== 404) {
+                if ($status >= 200 && $status < 300) $state['last'] = ['at' => time()] + $last;
+                return;
+            }
+        }
+    }
+    $payload = array_map(static fn(array $embed): array => $embed + ['timestamp' => gmdate('c')], array_values($embeds));
+    $status = discord_call($state, 'POST', '?wait=true', ['username' => APP_NAME, 'embeds' => $payload], $data);
+    $state['last'] = $status === 200 && $key !== '' && !empty($data['id']) ? ['key' => $key, 'id' => (string)$data['id'], 'at' => time(), 'text' => $embeds[$key]['description']] : null;
+}
+
+// Une fois par jour : cartes et sous-tâches en retard, à rendre aujourd'hui ou demain.
 function discord_send_due(array &$state): void
 {
     $today = date('Y-m-d');
     if (($state['due_day'] ?? '') === $today) return;
-    $stmt = db()->prepare("SELECT t.id, t.title, t.due_date, p.id AS project_id, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id JOIN lists l ON l.id = t.list_id WHERE p.status = 'active' AND l.archived = 0 AND t.archived = 0 AND t.completed = 0 AND t.due_done = 0 AND t.due_date IS NOT NULL AND t.due_date <= ? ORDER BY t.due_date, t.id");
-    $stmt->execute([date('Y-m-d', strtotime('+1 day'))]);
-    $tasks = array_values(array_filter($stmt->fetchAll(), static fn(array $task): bool => !in_array((int)$task['project_id'], $state['excluded'], true)));
-    if ($tasks) {
-        $lines = [];
-        foreach (array_slice($tasks, 0, 15) as $task) {
-            $when = $task['due_date'] < $today ? '⚠️ en retard (' . format_date($task['due_date']) . ')' : ($task['due_date'] === $today ? '📅 aujourd’hui' : '📅 demain');
-            $lines[] = '**' . discord_text($task['title'], 100) . '** · ' . discord_text($task['project_name'], 60) . ' · ' . $when;
+    $open = "p.status = 'active' AND l.archived = 0 AND t.archived = 0 AND t.completed = 0";
+    $board = 'JOIN projects p ON p.id = t.project_id JOIN lists l ON l.id = t.list_id';
+    $stmt = db()->prepare("SELECT t.id AS id, t.title, '' AS item, t.due_date AS due, p.id AS project_id, p.name AS project_name FROM tasks t $board WHERE $open AND t.due_done = 0 AND t.due_date <= ? UNION ALL SELECT t.id AS id, t.title, i.text, i.due_date, p.id, p.name FROM checklist_items i JOIN checklists k ON k.id = i.checklist_id JOIN tasks t ON t.id = k.task_id $board WHERE $open AND i.done = 0 AND i.due_date <= ? ORDER BY due, id");
+    $limit = date('Y-m-d', strtotime('+1 day'));
+    $stmt->execute([$limit, $limit]);
+    $rows = array_values(array_filter($stmt->fetchAll(), static fn(array $row): bool => !in_array((int)$row['project_id'], $state['excluded'], true)));
+    if ($rows) {
+        $groups = [];
+        foreach (array_slice($rows, 0, 15) as $row) {
+            $group = $row['due'] < $today ? '⚠️ En retard' : ($row['due'] === $today ? '📅 Aujourd’hui' : '🗓️ Demain');
+            $groups[$group][] = '▫️ ' . discord_card_link($state, (int)$row['project_id'], (int)$row['id'], $row['title'], 80) . ($row['item'] !== '' ? ' › ' . discord_text($row['item'], 80) : '') . ' · ' . discord_text($row['project_name'], 40) . ($row['due'] < $today ? ' · ' . format_date($row['due']) : '');
         }
-        if (count($tasks) > 15) $lines[] = '… et ' . (count($tasks) - 15) . ' de plus';
-        discord_call($state, 'POST', '?wait=true', ['username' => APP_NAME, 'embeds' => [['title' => '⏰ Échéances', 'color' => 0xF2A541, 'description' => implode("\n", $lines)]]]);
+        $lines = [];
+        foreach ($groups as $group => $items) $lines[] = '**' . $group . "**\n" . implode("\n", $items);
+        if (count($rows) > 15) $lines[] = '*… et ' . (count($rows) - 15) . ' de plus*';
+        $state['last'] = null;
+        discord_call($state, 'POST', '?wait=true', ['username' => APP_NAME, 'embeds' => [['title' => '⏰ Échéances du ' . format_date($today), 'color' => 0xF2A541, 'description' => implode("\n\n", $lines)]]]);
         if (discord_paused($state)) return;
     }
     $state['due_day'] = $today;
@@ -285,8 +363,9 @@ function discord_sync_boards(array &$state): void
         discord_save_state($state);
     }
     foreach ($boards as $projectId => $project) {
-        $payload = ['embeds' => [discord_board_embed($project, $state)]];
-        $hash = md5(serialize($payload));
+        $embed = discord_board_embed($project, $state);
+        $hash = md5(serialize($embed));
+        $payload = ['embeds' => [$embed + ['timestamp' => gmdate('c')]]];
         $message = $state['messages'][$projectId] ?? null;
         if ($message && $message['hash'] === $hash) continue;
         if ($calls++ >= DISCORD_CALLS_PER_FLUSH) return;
@@ -295,6 +374,7 @@ function discord_sync_boards(array &$state): void
         if (discord_paused($state)) return;
         if ($status === 404) {
             // Premier envoi, ou message supprimé à la main dans Discord.
+            $state['last'] = null;
             $status = discord_call($state, 'POST', '?wait=true', ['username' => APP_NAME] + $payload, $data);
             if (discord_paused($state)) return;
             $id = $status === 200 ? (string)($data['id'] ?? '') : '';
@@ -334,7 +414,7 @@ function discord_item_to_remove(string $action, array $user): ?array
     $stmt->execute([post_int($key)]);
     $row = $stmt->fetch();
     if (!$row) return null;
-    return ['table' => $table, 'id' => post_int($key), 'project_id' => (int)$row['project_id'], 'project_name' => $row['project_name'], 'color' => $row['color'], 'line' => '**' . discord_text($user['name'], 60) . '** a supprimé ' . $label . ' **' . discord_text($row['label'], 100) . '**'];
+    return ['table' => $table, 'id' => post_int($key), 'project_id' => (int)$row['project_id'], 'project_name' => $row['project_name'], 'color' => $row['color'], 'line' => '🗑️ **' . discord_text($user['name'], 60) . '** a supprimé ' . $label . ' **' . discord_text($row['label'], 100) . '**'];
 }
 
 // À appeler avant de traiter l'action : l'envoi à Discord se fait à la fin, une fois la réponse partie vers le navigateur.

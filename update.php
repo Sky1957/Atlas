@@ -120,8 +120,6 @@ function update_read_archive(string $zipPath, string $version): array
         if (preg_match('#^(?:data|tests|_sauvegarde[^/]*)/#i', $relative)) continue;
         if ($relative[0] === '.' && $relative !== '.htaccess') continue;
         if (in_array($relative, OBSOLETE_FILES, true)) continue;
-        // help.php est fait pour être personnalisé sur chaque serveur.
-        if ($relative === 'help.php' && is_file(__DIR__ . '/help.php')) continue;
         $size += (int)($zip->statIndex($i)['size'] ?? 0);
         if ($size > UPDATE_MAX_BYTES) throw new RuntimeException('L’archive est trop volumineuse.');
         $content = $zip->getFromIndex($i);
