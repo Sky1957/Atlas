@@ -104,7 +104,7 @@ function attempts_since(string $key, int $seconds, bool $successful = false): in
 function code_blocked(string $purpose, string $email, string $ip): string
 {
     $key = code_key($purpose, $email);
-    if ($purpose === 'code' && attempts_since($key, 86400) >= 10) return 'Trop de codes incorrects. Connectez-vous avec votre mot de passe.';
+    if (in_array($purpose, ['code', 'reset'], true) && attempts_since($key, 86400) >= 10) return 'Trop de codes incorrects. ' . ($purpose === 'code' ? 'Connectez-vous avec votre mot de passe.' : 'Réessayez demain ou demandez à un administrateur.');
     if (attempts_since($key, 3600) >= 10) return 'Trop de codes incorrects. Réessayez dans une heure.';
     if (login_blocked($key, $ip)) return login_blocked_message('codes incorrects');
     return '';
@@ -117,9 +117,15 @@ function email_code_prepare(array $account, string $purpose, string $ip): callab
     $key = code_key('mail-' . $purpose, $account['email']);
     if (attempts_since($key, 900, true) >= 5 || attempts_since($key, 86400, true) >= 20) throw new RuntimeException('Trop de codes demandés. Réessayez plus tard.');
     record_login_attempt($key, $ip, true);
-    $code = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+    // Mot de passe oublié : tous les comptes sont concernés, le code est donc plus long (8 chiffres).
+    $digits = $purpose === 'reset' ? 8 : 6;
+    $code = str_pad((string)random_int(0, 10 ** $digits - 1), $digits, '0', STR_PAD_LEFT);
     $_SESSION['email_code'] = ['hash' => hash('sha256', $code), 'account' => (int)$account['id'], 'email' => $account['email'], 'purpose' => $purpose, 'expires' => time() + CODE_SECONDS];
     $to = $account['email'];
+    if ($purpose === 'reset') {
+        $shown = substr($code, 0, 4) . ' ' . substr($code, 4);
+        return static fn() => mail_send($to, 'Mot de passe oublié', "Votre code pour choisir un nouveau mot de passe " . APP_NAME . " : " . $shown . "\n\nIl est valable 10 minutes. Ne le donnez à personne.\n\nSi vous n’avez rien demandé, ignorez cet e-mail : votre mot de passe ne change pas.");
+    }
     return static fn() => mail_send($to, 'Votre code : ' . $code, "Votre code " . APP_NAME . " : " . $code . "\n\nIl est valable 10 minutes. Ne le donnez à personne.\n\nSi vous n’avez rien demandé, ignorez cet e-mail.");
 }
 
@@ -130,6 +136,13 @@ function email_code_valid(array $account, string $purpose, string $code): bool
     if (!hash_equals($sent['hash'], hash('sha256', $code))) return false;
     unset($_SESSION['email_code']);
     return true;
+}
+
+// Si l'A2F peut passer par e-mail, la boîte mail donnerait à la fois le mot de passe et le code :
+// il faut alors aussi l'application ou un code de secours. Sinon, l'A2F est demandée à la connexion suivante.
+function reset_needs_proof(array $account): bool
+{
+    return login_mode($account) === '2fa' && in_array('email', code_methods($account), true);
 }
 
 /* ---------- Vérification à la connexion ---------- */
@@ -144,6 +157,7 @@ function code_error(string $purpose, ?array $account, string $input): string
 {
     // Sans mot de passe, le message est le même pour tous : il ne révèle ni le compte ni son réglage.
     if ($purpose === 'code') return 'Code refusé. Si votre compte demande aussi un mot de passe, revenez à la connexion et tapez-le d’abord. Sinon, attendez le code suivant : chacun ne sert qu’une fois.' . clock_hint();
+    if ($purpose === 'reset') return 'Code incorrect ou expiré.';
     $code = clean_code($input);
     if (!$account || !preg_match('/^\d{6}$/', $code) || !in_array('app', code_methods($account), true)) return 'Code incorrect ou expiré.';
     if (totp_step($account['totp_secret'], $code) > 0) return 'Ce code a déjà servi. Attendez que l’application affiche le suivant.';

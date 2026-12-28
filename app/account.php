@@ -28,7 +28,7 @@ if (ATLAS_ROUTE === '/login') {
         audit('login', 'user', (int)$account['id']);
         redirect(route_url());
     };
-    // Étape du code, après le mot de passe ('2fa') ou à sa place ('code').
+    // Étape du code, après le mot de passe ('2fa'), à sa place ('code') ou s'il est oublié ('reset').
     $pending = $_SESSION['login_pending'] ?? null;
     if ($pending && $pending['expires'] < time()) {
         $pending = null;
@@ -40,10 +40,10 @@ if (ATLAS_ROUTE === '/login') {
         $_SESSION['login_pending'] = ['email' => $email, 'purpose' => $purpose, 'account' => (int)($account['id'] ?? 0), 'password' => password_fingerprint((string)($account['password_hash'] ?? '')), 'expires' => time() + CODE_SECONDS];
     };
     // Sans mot de passe, la réponse ne doit pas révéler si le compte existe : l'e-mail part après elle.
-    $sendQuietly = static function (?array $account) use ($ip): void {
-        if (!$account || !in_array('email', code_methods($account), true)) return;
+    $sendQuietly = static function (?array $account, string $purpose) use ($ip): void {
+        if (!$account || !($purpose === 'reset' ? mail_settings() : in_array('email', code_methods($account), true))) return;
         try {
-            $send = email_code_prepare($account, 'code', $ip);
+            $send = email_code_prepare($account, $purpose, $ip);
         } catch (RuntimeException $ignored) {
             return;
         }
@@ -59,16 +59,28 @@ if (ATLAS_ROUTE === '/login') {
         if ($step === 'cancel') {
             unset($_SESSION['login_pending'], $_SESSION['email_code']);
             redirect(route_url('login'));
-        } elseif ($step === 'send_code' || $step === 'verify_code') {
+        } elseif ($step === 'forgot') {
+            // Ouvert même après trop d'essais de mot de passe : c'est là qu'on en a besoin.
+            $email = strtolower(post_string('email', 190));
+            if (!mail_settings()) redirect(route_url('login', ['forgot' => 1]));
+            if (valid_email($email)) {
+                $account = login_account('email', $email);
+                $askCode($email, 'reset', $account);
+                $sendQuietly($account, 'reset');
+                if (!$account) record_login_attempt(code_key('mail-reset', $email), $ip, true); // Même travail, donc même durée, si le compte n'existe pas.
+                redirect(route_url('login'));
+            }
+            $error = 'Cet email est invalide.';
+        } elseif (in_array($step, ['send_code', 'verify_code', 'set_password'], true)) {
             if (!$pending) redirect(route_url('login'));
             $purpose = $pending['purpose'];
             $account = $pending['account'] ? login_account('id', $pending['account']) : null;
             // Le compte a pu changer entre les deux étapes.
-            if ($account && (login_mode($account) !== $purpose || !hash_equals($pending['password'], password_fingerprint($account['password_hash'])))) $account = null;
+            if ($account && (($purpose !== 'reset' && login_mode($account) !== $purpose) || !hash_equals($pending['password'], password_fingerprint($account['password_hash'])))) $account = null;
             if ($step === 'send_code') {
-                if ($purpose === 'code') {
-                    $sendQuietly($account);
-                    flash('success', 'Si ce compte accepte les codes par e-mail, un code vient de partir.');
+                if ($purpose !== '2fa') {
+                    $sendQuietly($account, $purpose);
+                    flash('success', $purpose === 'reset' ? 'Si un compte utilise cet email, un nouveau code vient de partir.' : 'Si ce compte accepte les codes par e-mail, un code vient de partir.');
                 } elseif ($account && in_array('email', code_methods($account), true)) {
                     try {
                         email_code_prepare($account, $purpose, $ip)();
@@ -79,14 +91,46 @@ if (ATLAS_ROUTE === '/login') {
                 }
                 redirect(route_url('login'));
             }
-            $error = code_blocked($purpose, $pending['email'], $ip);
-            if ($error === '') {
+            if ($step === 'set_password') {
+                if ($purpose !== 'reset' || empty($pending['verified'])) redirect(route_url('login'));
+                if (!$account) {
+                    unset($_SESSION['login_pending']);
+                    flash('error', 'Ce compte a changé entre-temps. Recommencez.');
+                    redirect(route_url('login'));
+                }
+                $password = post_secret('new_password');
+                if (text_length($password) < security_setting('password_min')) {
+                    $error = 'Le mot de passe doit contenir au moins ' . security_setting('password_min') . ' caractères.';
+                } elseif ($password !== post_secret('new_password_confirmation')) {
+                    $error = 'Les deux mots de passe sont différents.';
+                } elseif (reset_needs_proof($account) && ($error = code_blocked('2fa', $account['email'], $ip)) === '') {
+                    // Compté avant d'être vérifié, comme à la connexion. L'e-mail n'est pas accepté ici : aucun code '2fa' n'a été envoyé.
+                    $key = code_key('2fa', $account['email']);
+                    record_login_attempt($key, $ip, false);
+                    $input = post_string('proof', 20);
+                    if (attempts_since($key, 3600) > 10 || !login_code_valid($account, '2fa', $input)) $error = code_error('2fa', $account, $input);
+                    else db()->prepare('DELETE FROM login_attempts WHERE email = ? AND successful = 0')->execute([$key]);
+                }
+                if ($error === '') {
+                    set_user_password((int)$account['id'], $password);
+                    db()->prepare('DELETE FROM login_attempts WHERE email = ? AND successful = 0')->execute([$account['email']]);
+                    audit('forgot_password', 'user', (int)$account['id']);
+                    unset($_SESSION['login_pending'], $_SESSION['email_code']);
+                    session_regenerate_id(true);
+                    remember_old(['email' => $account['email']]);
+                    flash('success', 'Mot de passe modifié. Connectez-vous avec le nouveau.');
+                    redirect(route_url('login'));
+                }
+            } elseif (($error = code_blocked($purpose, $pending['email'], $ip)) === '') {
                 // L'essai est compté avant d'être vérifié, sinon des requêtes simultanées dépasseraient la limite.
                 record_login_attempt(code_key($purpose, $pending['email']), $ip, false);
                 $input = post_string('code', 20) ?: post_string('recovery', 20);
-                if (attempts_since(code_key($purpose, $pending['email']), 3600) <= 10 && $account && login_code_valid($account, $purpose, $input)) {
+                if (attempts_since(code_key($purpose, $pending['email']), 3600) <= 10 && $account && ($purpose === 'reset' ? email_code_valid($account, 'reset', clean_code($input)) : login_code_valid($account, $purpose, $input))) {
                     db()->prepare('DELETE FROM login_attempts WHERE email = ? AND successful = 0')->execute([code_key($purpose, $pending['email'])]);
-                    $finish($account);
+                    if ($purpose !== 'reset') $finish($account);
+                    session_regenerate_id(true);
+                    $_SESSION['login_pending'] = ['verified' => true, 'expires' => time() + CODE_SECONDS] + $pending;
+                    redirect(route_url('login'));
                 }
                 usleep(250000);
                 $error = code_error($purpose, $account, $input);
@@ -103,7 +147,7 @@ if (ATLAS_ROUTE === '/login') {
                     $account = login_account('email', $email);
                     if ($account && login_mode($account) !== 'code') $account = null;
                     $askCode($email, 'code', $account);
-                    if ($account && !in_array('app', code_methods($account), true)) $sendQuietly($account);
+                    if ($account && !in_array('app', code_methods($account), true)) $sendQuietly($account, 'code');
                     redirect(route_url('login'));
                 }
             } else {
@@ -136,9 +180,18 @@ if (ATLAS_ROUTE === '/login') {
     $methods = $pendingAccount ? code_methods($pendingAccount) : ['app', ...(mail_settings() ? ['email'] : [])];
     $codeHint = $methods === ['email'] ? 'Tapez le code à 6 chiffres reçu par e-mail.' : ($methods === ['app'] ? 'Tapez le code à 6 chiffres affiché par votre application d’authentification.' : 'Tapez le code à 6 chiffres de votre application d’authentification, ou celui reçu par e-mail.');
     $offerCode = !$pending && security_setting('allow_code') === 'yes' && !(defined('DISABLE_2FA') && DISABLE_2FA) && db()->query("SELECT 1 FROM users WHERE login_mode = 'code' AND is_active = 1 LIMIT 1")->fetchColumn();
+    $canMail = mail_settings() !== null;
+    $resetting = $pending && $pending['purpose'] === 'reset';
+    $choosing = $resetting && !empty($pending['verified']);
+    $forgot = !$pending && isset($_GET['forgot']);
+    if ($resetting) {
+        $methods = ['email'];
+        $codeHint = 'Si un compte utilise ' . $pending['email'] . ', un code à 8 chiffres vient d’y partir. Regardez aussi dans les indésirables.';
+        $resetAccount = $choosing ? login_account('id', $pending['account']) : null;
+    }
     if ($error !== '') remember_old(['email' => $email ?? '']);
     $flash = get_flash();
-?><!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="author" type="text/plain" href="<?= e(app_url('humans.txt')) ?>"><title>Connexion · Atlas</title><?= style_links() ?></head><body class="auth-split"><?= auth_panel((bool)$pending) ?><main class="auth-main"><div class="auth-content"><?php if ($pending): ?><div class="auth-heading"><h1>Entrez votre code</h1><p><?= e($codeHint) ?></p></div><?php else: ?><div class="auth-heading"><h1>Connexion</h1></div><?php endif; ?><?php if ($flash): ?><div class="flash <?= e($flash['type']) ?>" role="status" aria-live="polite"><span><?= e($flash['message']) ?></span><button type="button" class="flash-close" aria-label="Fermer"><?= icon('close') ?></button></div><?php endif; ?><?php if ($error): ?><div class="flash error" role="alert" aria-live="assertive"><span><?= e($error) ?></span><button type="button" class="flash-close" aria-label="Fermer"><?= icon('close') ?></button></div><?php endif; ?><?php if ($pending): ?><form method="post" class="auth-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><label>Code<input class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" autofocus></label><?php if ($pending['purpose'] === '2fa'): ?><details class="auth-recovery"><summary>Utiliser un code de secours</summary><label>Code de secours<input name="recovery" maxlength="11" autocomplete="off" placeholder="xxxxx-xxxxx"></label></details><?php endif; ?><button class="button primary full" type="submit" name="step" value="verify_code">Se connecter</button><?php if (in_array('email', $methods, true)): ?><button class="button secondary full" type="submit" name="step" value="send_code"><?= $methods === ['email'] ? 'Renvoyer le code' : 'Recevoir un code par e-mail' ?></button><?php endif; ?><button class="link-button" type="submit" name="step" value="cancel">Revenir à la connexion</button></form><?php else: ?><form method="post" class="auth-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><label>Email<input name="email" type="email" required autocomplete="username" autofocus value="<?= old('email') ?>"></label><div class="auth-password"><label>Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><button class="link-button" type="button" data-show-password hidden>Afficher</button></div><button class="button primary full" type="submit">Se connecter</button><?php if ($offerCode): ?><button class="button secondary full" type="submit" name="step" value="use_code" formnovalidate>Utiliser un code à la place</button><?php endif; ?></form><?php endif; ?></div><footer class="auth-footer"><?= atlas_credit() ?></footer></main><script src="<?= e(asset_url('assets/app.js')) ?>" defer></script></body></html><?php clear_old();
+?><!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="author" type="text/plain" href="<?= e(app_url('humans.txt')) ?>"><title><?= $forgot || $resetting ? 'Mot de passe oublié' : 'Connexion' ?> · Atlas</title><?= style_links() ?></head><body class="auth-split"><?= auth_panel((bool)$pending) ?><main class="auth-main"><div class="auth-content"><?php if ($choosing): ?><div class="auth-heading"><h1>Nouveau mot de passe</h1><p><?= security_setting('password_min') ?> caractères minimum. Vos autres appareils seront déconnectés.</p></div><?php elseif ($forgot): ?><div class="auth-heading"><h1>Mot de passe oublié</h1><p><?= $canMail ? 'Indiquez l’email de votre compte pour recevoir un code.' : 'Atlas ne peut pas encore envoyer d’e-mails. Demandez un nouveau mot de passe à un administrateur : il peut le changer dans Panel admin > Utilisateurs.' ?></p></div><?php elseif ($pending): ?><div class="auth-heading"><h1>Entrez votre code</h1><p><?= e($codeHint) ?></p></div><?php else: ?><div class="auth-heading"><h1>Connexion</h1></div><?php endif; ?><?php if ($flash): ?><div class="flash <?= e($flash['type']) ?>" role="status" aria-live="polite"><span><?= e($flash['message']) ?></span><button type="button" class="flash-close" aria-label="Fermer"><?= icon('close') ?></button></div><?php endif; ?><?php if ($error): ?><div class="flash error" role="alert" aria-live="assertive"><span><?= e($error) ?></span><button type="button" class="flash-close" aria-label="Fermer"><?= icon('close') ?></button></div><?php endif; ?><?php if ($choosing): ?><form method="post" class="auth-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="email" autocomplete="username" value="<?= e($pending['email']) ?>"><div class="auth-password"><label>Nouveau mot de passe<input name="new_password" type="password" required minlength="<?= security_setting('password_min') ?>" autocomplete="new-password" autofocus></label><button class="link-button" type="button" data-show-password hidden>Afficher</button></div><label>Confirmation<input name="new_password_confirmation" type="password" required minlength="<?= security_setting('password_min') ?>" autocomplete="new-password"></label><?php if ($resetAccount && reset_needs_proof($resetAccount)): ?><label><?= in_array('app', code_methods($resetAccount), true) ? 'Code de l’application ou code de secours' : 'Code de secours' ?><input name="proof" required maxlength="11" autocomplete="off"><small>Votre compte a l’A2F : l’e-mail seul ne suffit pas. Sans ce code, demandez à un administrateur.</small></label><?php endif; ?><button class="button primary full" type="submit" name="step" value="set_password">Changer le mot de passe</button><button class="link-button" type="submit" name="step" value="cancel" formnovalidate>Revenir à la connexion</button></form><?php elseif ($forgot): ?><?php if ($canMail): ?><form method="post" class="auth-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><label>Email<input name="email" type="email" required maxlength="190" autocomplete="username" autofocus value="<?= old('email') ?>"></label><button class="button primary full" type="submit" name="step" value="forgot">Recevoir un code</button><a class="link-button" href="<?= e(route_url('login')) ?>">Revenir à la connexion</a></form><?php else: ?><a class="button secondary full" href="<?= e(route_url('login')) ?>">Revenir à la connexion</a><?php endif; ?><?php elseif ($pending): ?><form method="post" class="auth-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><label>Code<input class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="<?= $resetting ? 9 : 7 ?>" autofocus></label><?php if ($pending['purpose'] === '2fa'): ?><details class="auth-recovery"><summary>Utiliser un code de secours</summary><label>Code de secours<input name="recovery" maxlength="11" autocomplete="off" placeholder="xxxxx-xxxxx"></label></details><?php endif; ?><button class="button primary full" type="submit" name="step" value="verify_code"><?= $resetting ? 'Continuer' : 'Se connecter' ?></button><?php if (in_array('email', $methods, true)): ?><button class="button secondary full" type="submit" name="step" value="send_code"><?= $methods === ['email'] ? 'Renvoyer le code' : 'Recevoir un code par e-mail' ?></button><?php endif; ?><button class="link-button" type="submit" name="step" value="cancel">Revenir à la connexion</button></form><?php else: ?><form method="post" class="auth-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><label>Email<input name="email" type="email" required autocomplete="username" autofocus value="<?= old('email') ?>"></label><div class="auth-password"><label>Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><button class="link-button" type="button" data-show-password hidden>Afficher</button></div><a class="link-button" href="<?= e(route_url('login', ['forgot' => 1])) ?>">Mot de passe oublié ?</a><button class="button primary full" type="submit">Se connecter</button><?php if ($offerCode): ?><button class="button secondary full" type="submit" name="step" value="use_code" formnovalidate>Utiliser un code à la place</button><?php endif; ?></form><?php endif; ?></div><footer class="auth-footer"><?= atlas_credit() ?></footer></main><script src="<?= e(asset_url('assets/app.js')) ?>" defer></script></body></html><?php clear_old();
     exit;
 }
 

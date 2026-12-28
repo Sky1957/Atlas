@@ -255,6 +255,14 @@ Chaque personne règle la sienne dans `Mon profil > Codes et A2F`. Elle ajoute u
 
 L’A2F donne dix codes de secours, utilisables une fois chacun. Si l’envoi d’e-mails est arrêté, les comptes qui n’ont que les codes par e-mail se connectent avec leur mot de passe seul.
 
+### Mot de passe oublié
+
+Le lien `Mot de passe oublié ?` de la page de connexion envoie un code à 8 chiffres, valable 10 minutes, puis permet de choisir un nouveau mot de passe. Les autres appareils du compte sont déconnectés.
+
+- L’envoi d’e-mails doit être réglé. Sinon, la page dit de s’adresser à un administrateur, qui peut changer le mot de passe dans `Panel admin > Utilisateurs > Gérer`.
+- La page répond la même chose que le compte existe ou non. Un compte désactivé ne reçoit rien.
+- L’A2F reste demandée. Si le compte reçoit ses codes A2F par e-mail, il faut aussi un code de l’application ou un code de secours pour changer le mot de passe : la boîte mail seule ne suffit pas.
+
 ### Code refusé
 
 - **Code à la place du mot de passe** ne marche que pour les comptes réglés sur ce mode. Si le vôtre est en « Mot de passe + code », tapez d’abord votre mot de passe.
