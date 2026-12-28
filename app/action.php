@@ -71,7 +71,7 @@ function detect_upload_mime(string $path): string
 function purge_orphan_uploads(): void
 {
     if (!is_dir(UPLOAD_DIR)) return;
-    $known = array_flip(db()->query('SELECT stored_name FROM attachments UNION SELECT stored_name FROM whiteboard_images')->fetchAll(PDO::FETCH_COLUMN));
+    $known = array_flip(db()->query('SELECT stored_name FROM attachments UNION SELECT stored_name FROM whiteboard_images UNION SELECT avatar FROM users WHERE avatar IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN));
     foreach (scandir(UPLOAD_DIR) ?: [] as $file) {
         if (preg_match('/^[a-f0-9]{32}$/', $file) && !isset($known[$file])) @unlink(UPLOAD_DIR . DIRECTORY_SEPARATOR . $file);
     }
@@ -123,6 +123,29 @@ try {
             $pdo->prepare('UPDATE users SET name = ?, email = ? WHERE id = ?')->execute([$name, $email, $user['id']]);
             audit('update_profile', 'user', (int)$user['id']);
             flash('success', 'Profil mis à jour.');
+            redirect(route_url('profile'));
+        case 'save_avatar':
+            $file = $_FILES['avatar'] ?? null;
+            if (!is_array($file) || is_array($file['error'] ?? null)) throw new RuntimeException('Aucune photo reçue.');
+            if (in_array((int)$file['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) || (int)$file['size'] > AVATAR_MAX_BYTES) throw new RuntimeException('La photo doit faire au plus 2 Mo.');
+            if ((int)$file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file((string)$file['tmp_name'])) throw new RuntimeException('L’envoi de la photo a échoué.');
+            $dimensions = @getimagesize((string)$file['tmp_name']);
+            if ($dimensions === false || !isset(UPLOAD_IMAGE_TYPES[$dimensions['mime']])) throw new RuntimeException('Choisissez une image PNG, JPEG, GIF ou WebP.');
+            // Une image minuscule en octets mais immense en pixels bloquerait le navigateur des autres.
+            if (max($dimensions[0], $dimensions[1]) > 6000) throw new RuntimeException('La photo doit faire au plus 6000 pixels de côté.');
+            if (!is_dir(UPLOAD_DIR) && !@mkdir(UPLOAD_DIR, 0750, true)) throw new RuntimeException('Le dossier data/uploads ne peut pas être créé.');
+            $stored = bin2hex(random_bytes(16));
+            if (!move_uploaded_file((string)$file['tmp_name'], UPLOAD_DIR . DIRECTORY_SEPARATOR . $stored)) throw new RuntimeException('Impossible d’enregistrer la photo.');
+            $pdo->prepare('UPDATE users SET avatar = ? WHERE id = ?')->execute([$stored, $user['id']]);
+            purge_orphan_uploads();
+            audit('update_profile', 'user', (int)$user['id']);
+            flash('success', 'Photo de profil enregistrée.');
+            redirect(route_url('profile'));
+        case 'remove_avatar':
+            $pdo->prepare('UPDATE users SET avatar = NULL WHERE id = ?')->execute([$user['id']]);
+            purge_orphan_uploads();
+            audit('update_profile', 'user', (int)$user['id']);
+            flash('success', 'Photo de profil retirée.');
             redirect(route_url('profile'));
         case 'change_password':
             $currentPassword = post_secret('current_password');
@@ -300,6 +323,15 @@ try {
             redirect(route_url('', ['project' => $projectId]));
         case 'get_notifications':
             generate_due_notifications((int)$user['id']);
+            if ($user['role'] === 'admin') {
+                generate_update_notification((int)$user['id']);
+                // GitHub est interrogé (au plus toutes les 12 h) une fois la réponse envoyée : personne n'attend.
+                ob_start();
+                register_shutdown_function(static function (): void {
+                    send_response_first();
+                    update_state();
+                });
+            }
             json_response(['ok' => true] + user_notifications((int)$user['id']));
         case 'read_notifications':
             $notificationId = post_int('notification_id');
@@ -1049,6 +1081,7 @@ try {
                 if ($pdo->inTransaction()) $pdo->rollBack();
                 throw $exception;
             }
+            purge_orphan_uploads();
             audit('delete_user', 'user', $targetId);
             flash('success', 'Le compte de ' . $targetName . ' a été supprimé.');
             redirect(route_url('admin', ['section' => 'users']));

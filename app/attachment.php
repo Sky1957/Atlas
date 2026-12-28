@@ -7,7 +7,14 @@ require_once __DIR__ . '/../functions.php';
 $user = require_login();
 $id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT) ?: 0;
 $whiteboardId = filter_input(INPUT_GET, 'wb', FILTER_VALIDATE_INT) ?: 0;
-if ($whiteboardId > 0) {
+$avatar = is_string($_GET['avatar'] ?? null) ? $_GET['avatar'] : '';
+if ($avatar !== '') {
+    // Photo de profil : pour toute personne connectée. Son nom change à chaque nouvelle photo.
+    $stmt = db()->prepare("SELECT avatar AS stored_name, 'photo' AS filename FROM users WHERE avatar = ? LIMIT 1");
+    $stmt->execute([$avatar]);
+    $attachment = $stmt->fetch();
+    $allowed = (bool)$attachment;
+} elseif ($whiteboardId > 0) {
     // Image collée sur un tableau blanc : accessible aux membres du tableau.
     $stmt = db()->prepare("SELECT id, project_id, stored_name, mime, 'image' AS filename FROM whiteboard_images WHERE id = ? LIMIT 1");
     $stmt->execute([$whiteboardId]);
@@ -25,6 +32,7 @@ if (!$allowed || !is_file($path)) {
     header('Content-Type: text/plain; charset=utf-8');
     exit('Fichier introuvable.');
 }
+if ($avatar !== '') $attachment['mime'] = (string)(@getimagesize($path)['mime'] ?? '');
 $isImage = isset(UPLOAD_IMAGE_TYPES[$attachment['mime']]);
 $download = isset($_GET['download']) || !$isImage;
 $filename = str_replace(['"', "\\", "\r", "\n"], '', (string)$attachment['filename']);

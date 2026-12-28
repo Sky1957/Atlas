@@ -56,6 +56,7 @@ label small { font-weight: 400; }
 
 /* ---------- Avatars ---------- */
 .avatar { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; background: var(--fill); color: var(--fill-text); font-size: 12px; font-weight: 700; flex: none; letter-spacing: .02em; }
+.avatar img, .profile-large-avatar img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .avatar-lg { width: 40px; height: 40px; font-size: 14px; }
 .avatar-sm { width: 28px; height: 28px; font-size: 11px; }
 .avatar-xs { width: 24px; height: 24px; font-size: 10px; }
@@ -311,9 +312,13 @@ body.is-dragging-active, body.is-dragging-active * { cursor: grabbing !important
 .profile-banner h2, .profile-banner .eyebrow, .profile-banner p, .profile-banner a, .profile-banner strong, .profile-banner span { color: var(--fill-text); }
 .profile-banner .status-badge { background: color-mix(in srgb, var(--fill-text) 18%, transparent); }
 .profile-banner-main { display: flex; align-items: center; gap: 16px; }
-.profile-large-avatar { width: 72px; height: 72px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; background: var(--fill-text); color: var(--fill); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fill-text) 40%, transparent); }
+.profile-large-avatar { flex: none; width: 72px; height: 72px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; background: var(--fill-text); color: var(--fill); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fill-text) 40%, transparent); }
 .profile-identity h2 { font-size: 22px; line-height: 28px; }
 .profile-identity-meta { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.profile-photo-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.profile-photo-actions form { margin: 0; }
+.profile-photo-actions .button { --ic-accent: currentColor; background: var(--fill-text); color: var(--fill); }
+.profile-photo-actions .button:hover { background: color-mix(in srgb, var(--fill-text) 88%, var(--fill)); color: var(--fill); }
 .profile-banner-side { display: flex; flex-direction: column; gap: 2px; text-align: right; }
 .profile-banner-label { font-size: 12px; opacity: .8; }
 .profile-status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--success); margin-right: 4px; }
@@ -1131,13 +1136,29 @@ body.is-board .main-content { background-color: color-mix(in srgb, var(--board-c
   .adm-search input { width: 100% !important; }
 }
 
-/* Couleur libre : une case arc-en-ciel qui ouvre le sélecteur du navigateur, puis montre la couleur choisie */
+/* Couleur libre : une case arc-en-ciel qui ouvre le sélecteur d'Atlas, puis montre la couleur choisie */
 .color-free { position: relative; display: inline-flex; flex-direction: row; align-items: center; justify-content: center; overflow: hidden; cursor: pointer; background: conic-gradient(#e5484d, #f5a524, #e6d43c, #46a758, #1fa2c2, #3e63dd, #8e4ec6, #e5484d); color: #fff; }
 .color-free > .ic { width: 18px; height: 18px; padding: 2px; border-radius: 50%; background: #1d2330; --ic-accent: currentColor; }
 .color-free.selected > .ic { display: none; }
 .color-free input[type=color]:not([type=radio]) { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 .color-free:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .label-color-grid .color-free, .color-options .color-free { min-width: 0; }
+
+/* Sélecteur de couleur : au-dessus des fenêtres et des popovers */
+.picker-backdrop { position: fixed; inset: 0; z-index: 130; }
+.picker { position: fixed; display: flex; flex-direction: column; gap: 12px; width: 272px; max-height: calc(100dvh - 16px); overflow: auto; padding: 14px; border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop), 0 0 0 1px var(--border); }
+.picker-area { position: relative; flex: none; height: 150px; border-radius: 8px; cursor: crosshair; touch-action: none; background-image: linear-gradient(to top, #000, #0000), linear-gradient(to right, #fff, #fff0); }
+.picker-area i { position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #1d233080, 0 1px 4px #1d233080; pointer-events: none; }
+.picker .picker-hue[type=range]:not([type=radio]) { appearance: none; -webkit-appearance: none; flex: none; height: 16px; min-height: 0; margin: 2px 0; padding: 0; border: 0; border-radius: 8px; cursor: pointer; background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+.picker .picker-hue:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.picker-hue::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border: 3px solid #fff; border-radius: 50%; background: transparent; box-shadow: 0 0 0 1px #1d233080, 0 1px 4px #1d233080; }
+.picker-hue::-moz-range-thumb { box-sizing: border-box; width: 22px; height: 22px; border: 3px solid #fff; border-radius: 50%; background: transparent; box-shadow: 0 0 0 1px #1d233080, 0 1px 4px #1d233080; }
+.picker-presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.picker-presets button { height: 28px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--border); }
+.picker-code { display: flex; gap: 8px; }
+.picker-preview { flex: none; width: 48px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--border); }
+.picker-code input[aria-invalid] { border-color: var(--danger) !important; }
+.picker-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* Thèmes */
 .theme-preview { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 0 0 1px var(--border); }

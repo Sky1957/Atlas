@@ -5,7 +5,7 @@ const APP_NAME = 'Atlas';
 const APP_ENV = 'production';
 
 // À augmenter à chaque release : le tag GitHub doit porter le même numéro (v1.0.0 -> v1.1.0).
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.10.0';
 // Dépôt GitHub des mises à jour, au format « proprietaire/depot ».
 const ATLAS_REPO = 'Sky1957/Atlas';
 // Fichiers des versions précédentes devenus inutiles : déplacés dans la sauvegarde s'ils sont encore là.
@@ -233,7 +233,7 @@ function action_return_url(string $action): string
     if (in_array($action, ['save_mail', 'disconnect_mail'], true)) return route_url('admin', ['section' => 'mail']);
     if (in_array($action, TWOFA_ACTIONS, true)) return route_url('profile', [], 'connexion');
     if (in_array($action, ['check_update', 'install_update'], true)) return route_url('admin', ['section' => 'updates']);
-    if (in_array($action, ['update_profile', 'change_password'], true)) return route_url('profile');
+    if (in_array($action, ['update_profile', 'save_avatar', 'remove_avatar', 'change_password'], true)) return route_url('profile');
     if (in_array($action, ['move_task', 'delete_task', 'create_task', 'update_task', 'create_list', 'rename_list', 'move_list', 'delete_list', 'update_project', 'add_project_member', 'remove_project_member'], true)) {
         $projectId = post_int('project_id');
         if ($projectId <= 0 && post_int('task_id') > 0 && function_exists('task_project_id')) $projectId = (int)(task_project_id(post_int('task_id')) ?? 0);

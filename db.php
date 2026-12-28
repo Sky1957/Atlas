@@ -245,6 +245,8 @@ SQL);
     $addColumn('users', 'theme', 'VARCHAR(40) NULL');
     $addColumn('users', 'custom_theme', 'VARCHAR(40) NULL');
     $addColumn('lists', 'color', 'VARCHAR(7) NULL');
+    // Photo de profil : nom du fichier dans data/uploads.
+    $addColumn('users', 'avatar', 'VARCHAR(32) NULL');
 
     // Fonctionnalités des cartes : étiquettes, membres de carte, checklists, commentaires, activité, favoris.
     $hadLabels = in_array('labels', $tables, true);
@@ -390,6 +392,7 @@ function migrate_tasks_to_lists(PDO $pdo): void
 
 const UPLOAD_DIR = __DIR__ . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'uploads';
 const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
 const UPLOAD_IMAGE_TYPES = ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/gif' => 'gif', 'image/webp' => 'webp'];
 
 const LABEL_COLORS = ['green' => 'Vert', 'yellow' => 'Jaune', 'orange' => 'Orange', 'red' => 'Rouge', 'purple' => 'Violet', 'blue' => 'Bleu', 'sky' => 'Ciel', 'lime' => 'Citron vert', 'pink' => 'Rose', 'black' => 'Gris'];

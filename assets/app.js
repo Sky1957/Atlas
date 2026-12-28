@@ -22,6 +22,23 @@
     if (isHex(color)) { node.style.setProperty('--lc', color); node.style.setProperty('--lc-text', inkOn(color)); }
   };
 
+  // Une icône de assets/icons.svg.
+  const iconsUrl = document.querySelector('meta[name="atlas-icons"]')?.content;
+  const icon = (name) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'ic'); svg.setAttribute('aria-hidden', 'true');
+    svg.appendChild(document.createElementNS(svg.namespaceURI, 'use')).setAttribute('href', `${iconsUrl}#${name}`);
+    return svg;
+  };
+
+  // Contenu d'une pastille : la photo de la personne, sinon ses initiales.
+  const face = (person) => {
+    if (!person.photo) return person.initials;
+    const image = document.createElement('img');
+    image.src = person.photo; image.alt = ''; image.draggable = false;
+    return image;
+  };
+
   /* ---------- Messages flash ---------- */
   const dismissFlash = (flash) => { if (!flash || flash.classList.contains('is-closing')) return; flash.classList.add('is-closing'); setTimeout(() => flash.remove(), 220); };
   $$('.flash').forEach((flash) => { $('.flash-close', flash)?.addEventListener('click', () => dismissFlash(flash)); setTimeout(() => dismissFlash(flash), 5000); });
@@ -200,7 +217,101 @@
     $('[data-theme-cancel]', themeEditor).addEventListener('click', () => { clearTimeout(timer); inputs.forEach((input, i) => { input.value = initial[i]; }); start.value = ''; label(); use(saved); });
   }
 
-  /* ---------- Sélecteurs de couleur ---------- */
+  /* ---------- Sélecteur de couleur d'Atlas ---------- */
+  // Remplace la fenêtre du système pour tout <input type="color">, qui garde la valeur et reçoit « input » puis « change » au moment du choix.
+  // data-live-color : reçoit aussi « input » pendant le réglage, et retrouve sa couleur si on annule.
+  const hsvToHex = (h, s, v) => `#${[5, 3, 1].map((n) => { const k = (n + h / 60) % 6; return Math.round(255 * v * (1 - s * Math.max(0, Math.min(k, 4 - k, 1)))).toString(16).padStart(2, '0'); }).join('')}`;
+  const hexToHsv = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const max = Math.max(r, g, b); const range = max - Math.min(r, g, b);
+    const h = !range ? 0 : max === r ? ((g - b) / range + 6) % 6 : max === g ? (b - r) / range + 2 : (r - g) / range + 4;
+    return [h * 60, max ? range / max : 0, max];
+  };
+  const PICKER_COLORS = ['#c8423a', '#f2994a', '#f2c94c', '#3fb68b', '#0d7a6f', '#4a90e2', '#3a5bd9', '#7a4fd0', '#f178b6', '#1d2330'];
+  const openColorPicker = (input) => {
+    const initial = input.value;
+    const live = input.matches('[data-live-color]');
+    let hex = initial; let [h, s, v] = hexToHsv(hex);
+    const backdrop = document.createElement('div');
+    backdrop.className = 'picker-backdrop';
+    backdrop.innerHTML = `<div class="picker" role="dialog" aria-modal="true" aria-label="Choisir une couleur">
+      <div class="picker-area" tabindex="0" role="slider" aria-label="Intensité et luminosité" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+      <input class="picker-hue" type="range" min="0" max="359" aria-label="Teinte">
+      <div class="picker-presets">${PICKER_COLORS.map((color) => `<button type="button" data-preset="${color}" aria-label="Couleur ${color}"></button>`).join('')}</div>
+      <div class="picker-code"><span class="picker-preview"></span><input type="text" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Code de la couleur"></div>
+      <div class="picker-actions"><button type="button" class="button secondary" data-picker-cancel>Annuler</button><button type="button" class="button primary" data-picker-ok>Choisir</button></div>
+    </div>`;
+    const panel = backdrop.firstElementChild;
+    const area = $('.picker-area', panel); const hue = $('.picker-hue', panel); const code = $('.picker-code input', panel);
+    $$('[data-preset]', panel).forEach((button) => { button.style.background = button.dataset.preset; button.addEventListener('click', () => setHex(button.dataset.preset)); });
+    const paint = () => {
+      area.style.backgroundColor = hsvToHex(h, 1, 1);
+      area.firstElementChild.style.cssText = `left:${s * 100}%;top:${(1 - v) * 100}%;background:${hex}`;
+      area.setAttribute('aria-valuenow', Math.round(s * 100));
+      area.setAttribute('aria-valuetext', `Intensité ${Math.round(s * 100)} %, luminosité ${Math.round(v * 100)} %`);
+      hue.value = h;
+      $('.picker-preview', panel).style.background = hex;
+      if (document.activeElement !== code) code.value = hex;
+      code.removeAttribute('aria-invalid');
+    };
+    const emit = (...names) => names.forEach((name) => input.dispatchEvent(new Event(name, { bubbles: true })));
+    const changed = () => { paint(); if (live) { input.value = hex; emit('input'); } };
+    const setHex = (value) => { hex = value.toLowerCase(); const next = hexToHsv(hex); h = next[1] ? next[0] : h; [, s, v] = next; changed(); };
+    const setHsv = (nextH, nextS, nextV) => { h = nextH; s = Math.min(1, Math.max(0, nextS)); v = Math.min(1, Math.max(0, nextV)); hex = hsvToHex(h, s, v); changed(); };
+    const place = () => {
+      const anchor = (input.closest('label') || input).getBoundingClientRect();
+      const { offsetWidth: width, offsetHeight: height } = panel;
+      const below = anchor.bottom + 8 + height <= window.innerHeight - 8;
+      const top = below || anchor.top - 8 - height < 8 ? anchor.bottom + 8 : anchor.top - 8 - height;
+      panel.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8))}px`;
+      panel.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+    };
+    const close = (keep) => {
+      if (keep && code.getAttribute('aria-invalid')) { code.focus(); return; }
+      window.removeEventListener('keydown', onEscape, true); window.removeEventListener('resize', place);
+      backdrop.remove(); input.focus({ preventScroll: true });
+      if (keep) { input.value = hex; emit('input', 'change'); } else if (live && input.value !== initial) { input.value = initial; emit('input'); }
+    };
+    // Avant les autres raccourcis de la page : Échap ferme seulement le sélecteur.
+    const onEscape = (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close(false); } };
+    const drag = (event) => { const box = area.getBoundingClientRect(); setHsv(h, (event.clientX - box.left) / box.width, 1 - (event.clientY - box.top) / box.height); };
+    area.addEventListener('pointerdown', (event) => { if (event.button) return; area.setPointerCapture(event.pointerId); drag(event); });
+    area.addEventListener('pointermove', (event) => { if (area.hasPointerCapture(event.pointerId)) drag(event); });
+    area.addEventListener('keydown', (event) => {
+      const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key];
+      if (!move) return;
+      event.preventDefault();
+      const step = event.shiftKey ? 0.1 : 0.01;
+      setHsv(h, s + move[0] * step, v + move[1] * step);
+    });
+    hue.addEventListener('input', () => setHsv(Number(hue.value), s, v));
+    code.addEventListener('input', () => {
+      const value = `#${code.value.trim().replace(/^#/, '')}`;
+      if (isHex(value)) setHex(value); else code.setAttribute('aria-invalid', 'true');
+    });
+    panel.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.target.matches('button')) { event.preventDefault(); close(true); }
+      if (event.key !== 'Tab') return;
+      const stops = [area, hue, ...$$('[data-preset]', panel), code, ...$$('.picker-actions button', panel)];
+      const edge = event.shiftKey ? stops[0] : stops[stops.length - 1];
+      if (document.activeElement === edge) { event.preventDefault(); (event.shiftKey ? stops[stops.length - 1] : stops[0]).focus(); }
+    });
+    $('[data-picker-ok]', panel).addEventListener('click', () => close(true));
+    $('[data-picker-cancel]', panel).addEventListener('click', () => close(false));
+    // Les menus, fenêtres et raccourcis placés dessous ne doivent rien recevoir.
+    ['mousedown', 'pointerdown', 'click', 'keydown'].forEach((name) => backdrop.addEventListener(name, (event) => event.stopPropagation()));
+    backdrop.addEventListener('mousedown', (event) => { if (event.target === backdrop) { event.preventDefault(); close(false); } });
+    window.addEventListener('keydown', onEscape, true); window.addEventListener('resize', place);
+    document.body.appendChild(backdrop);
+    paint(); place(); area.focus({ preventScroll: true });
+  };
+  document.addEventListener('click', (event) => {
+    if (!event.target.matches?.('input[type="color"]')) return;
+    event.preventDefault();
+    if (!event.target.disabled && !$('.picker-backdrop')) openColorPicker(event.target);
+  });
+
+  /* ---------- Champs de couleur ---------- */
   // Case « ma couleur » : montre la couleur libre choisie, ou l'arc-en-ciel.
   const paintFree = (free, color) => {
     free.classList.toggle('selected', Boolean(color));
@@ -226,6 +337,48 @@
     setColor(input.value);
   });
   $$('[data-submit-color]').forEach((input) => input.addEventListener('change', () => input.form.submit()));
+
+  /* ---------- Photo de profil ---------- */
+  const avatarForm = $('[data-avatar-form]');
+  if (avatarForm) {
+    const input = $('input[type=file]', avatarForm);
+    const button = $('[data-avatar-pick]', avatarForm);
+    // Réduit la photo à un carré de 256 pixels avant l'envoi : le poids et les données GPS d'une photo de téléphone ne partent pas.
+    const squarePhoto = async (file) => {
+      const reader = new FileReader();
+      await new Promise((resolve, reject) => { reader.onload = resolve; reader.onerror = reject; reader.readAsDataURL(file); });
+      const image = new Image();
+      image.src = reader.result;
+      await image.decode();
+      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 256;
+      const context = canvas.getContext('2d');
+      // Firefox peut brouiller les images lues dans la page (protection contre le pistage) : dans ce cas, la photo part telle quelle.
+      context.fillStyle = '#4080c0'; context.fillRect(0, 0, 256, 256);
+      const probe = context.getImageData(0, 0, 8, 8).data;
+      if (probe.some((value, i) => Math.abs(value - [64, 128, 192, 255][i % 4]) > 4)) return file;
+      context.clearRect(0, 0, 256, 256);
+      context.imageSmoothingQuality = 'high';
+      const side = Math.min(image.naturalWidth, image.naturalHeight);
+      context.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
+      return new File([blob], 'photo', { type: blob.type });
+    };
+    button.addEventListener('click', () => input.click());
+    input.addEventListener('change', async () => {
+      if (!input.files.length) return;
+      button.disabled = true;
+      try {
+        const files = new DataTransfer();
+        files.items.add(await squarePhoto(input.files[0]));
+        input.files = files.files;
+        avatarForm.submit();
+      } catch {
+        input.value = '';
+        button.disabled = false;
+        toast('Cette image ne peut pas être lue. Choisissez une image PNG, JPEG, GIF ou WebP.');
+      }
+    });
+  }
 
   /* ---------- Recherche (Ctrl+K) ---------- */
   const search = $('#globalSearch');
@@ -266,7 +419,7 @@
         const row = document.createElement('button');
         row.type = 'button';
         row.className = `notif-item notif-${item.type}${item.read ? '' : ' is-unread'}`;
-        const avatar = document.createElement('span'); avatar.className = 'avatar avatar-sm'; avatar.append(item.type === 'due' ? icon('clock') : item.initials);
+        const avatar = document.createElement('span'); avatar.className = 'avatar avatar-sm'; avatar.append(item.type === 'due' ? icon('clock') : item.type === 'update' ? icon('update') : face(item));
         const body = document.createElement('span'); body.className = 'notif-body';
         const text = document.createElement('span'); text.textContent = item.text;
         const when = document.createElement('small'); when.textContent = item.when;
@@ -313,14 +466,6 @@
   const labelColors = boardData.label_colors || {};
   let suppressClickUntil = 0;
 
-  // Une icône de assets/icons.svg.
-  const iconsUrl = document.querySelector('meta[name="atlas-icons"]')?.content;
-  const icon = (name) => {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('class', 'ic'); svg.setAttribute('aria-hidden', 'true');
-    svg.appendChild(document.createElementNS(svg.namespaceURI, 'use')).setAttribute('href', `${iconsUrl}#${name}`);
-    return svg;
-  };
   const el = (tag, attrs = {}, ...children) => {
     const node = document.createElement(tag);
     Object.entries(attrs).forEach(([key, value]) => {
@@ -411,7 +556,7 @@
     if (now >= 0 && now < 100) { const mark = el('i', { class: 'gantt-now' }); mark.style.left = `${now.toFixed(2)}%`; line.append(mark); }
     const people = isSub
       ? el('select', { 'data-gantt-field': 'user_id', disabled: locked, 'aria-label': `Personne : ${item.title}` }, el('option', { value: '0', text: '–' }), boardData.members.map((member) => el('option', { value: String(member.id), text: member.name, selected: member.id === item.user_id })))
-      : el('button', { type: 'button', class: 'gantt-people', disabled: locked, 'data-gantt-people': '', 'aria-label': `Membres : ${item.title}`, title: 'Modifier les membres' }, item.member_ids.map(memberById).filter(Boolean).map((member) => el('span', { class: 'avatar avatar-xs', title: member.name, text: member.initials })), item.member_ids.some(memberById) ? null : '+');
+      : el('button', { type: 'button', class: 'gantt-people', disabled: locked, 'data-gantt-people': '', 'aria-label': `Membres : ${item.title}`, title: 'Modifier les membres' }, item.member_ids.map(memberById).filter(Boolean).map((member) => el('span', { class: 'avatar avatar-xs', title: member.name }, face(member))), item.member_ids.some(memberById) ? null : '+');
     return el('tr', { class: isSub ? 'gantt-sub' : 'gantt-task', 'data-gantt-row': key },
       cell('gantt-id', number ? String(number) : ''),
       cell('gantt-name', isSub ? '' : open(item.title), isSub ? null : el('small', { text: listName(item.list_id) })),
@@ -702,7 +847,7 @@
           el('button', { type: 'button', class: 'feed-link', 'data-need': 'attach_files', text: 'Supprimer', onclick: () => openConfirmation(`Supprimer la pièce jointe « ${item.filename} » ?`, () => cardAction({ action: 'delete_attachment', attachment_id: item.id }).catch(() => {})) }))))));
 
     cd('members-block').hidden = !data.member_ids.length;
-    cd('members').replaceChildren(...data.member_ids.map((id) => memberById(id)).filter(Boolean).map((member) => el('span', { class: 'avatar', title: member.name, text: member.initials })),
+    cd('members').replaceChildren(...data.member_ids.map((id) => memberById(id)).filter(Boolean).map((member) => el('span', { class: 'avatar', title: member.name }, face(member))),
       el('button', { type: 'button', class: 'cd-add-chip', 'data-pop': 'members', 'aria-label': 'Ajouter un membre', text: '+' }));
     cd('labels-block').hidden = !data.label_ids.length;
     cd('labels').replaceChildren(...data.label_ids.map((id) => labelById(id)).filter(Boolean).map((label) => el('button', { type: 'button', class: 'card-label cd-label-chip', lc: label.color, 'data-pop': 'labels', text: label.name })),
@@ -771,10 +916,10 @@
     $$('.check-bar i', cardModal).forEach((bar) => { bar.style.width = bar.getAttribute('style')?.match(/width:(\d+)%/)?.[1] + '%'; });
 
     cd('feed').replaceChildren(...data.feed.filter((entry) => showDetails || entry.type === 'comment').map((entry) => (entry.type === 'comment'
-      ? el('div', { class: 'feed-item feed-comment' }, el('span', { class: 'avatar avatar-sm', text: entry.initials }),
+      ? el('div', { class: 'feed-item feed-comment' }, el('span', { class: 'avatar avatar-sm' }, face(entry)),
         el('div', { class: 'feed-body' }, el('div', { class: 'feed-meta' }, el('b', { text: entry.author }), el('small', { text: entry.when })), el('div', { class: 'feed-bubble', text: entry.text }),
           entry.can_delete ? el('button', { type: 'button', class: 'feed-link', text: 'Supprimer', onclick: () => openConfirmation('Supprimer ce commentaire ?', () => cardAction({ action: 'delete_comment', comment_id: entry.id }).catch(() => {})) }) : null))
-      : el('div', { class: 'feed-item feed-event' }, el('span', { class: 'avatar avatar-sm', text: entry.initials }),
+      : el('div', { class: 'feed-item feed-event' }, el('span', { class: 'avatar avatar-sm' }, face(entry)),
         el('div', { class: 'feed-body' }, el('p', {}, el('b', { text: entry.author }), ` ${entry.text}`), el('small', { text: entry.when }))))));
     renderCardButtons(data);
   };
@@ -881,7 +1026,7 @@
   /* Contenu des popovers */
   const popovers = {
     members: () => el('div', { class: 'pop-list' }, boardData.members.length ? boardData.members.map((member) => el('button', { type: 'button', class: 'pop-row', onclick: () => cardAction({ action: 'toggle_card_member', user_id: member.id }).then(() => showPopover('members')).catch(() => {}) },
-      el('span', { class: 'avatar avatar-sm', text: member.initials }), el('span', { class: 'pop-row-text', text: member.name }), card.member_ids.includes(member.id) ? el('span', { class: 'pop-check', icon: 'check' }) : null)) : el('p', { class: 'muted-block', text: 'Aucun membre sur ce tableau.' })),
+      el('span', { class: 'avatar avatar-sm' }, face(member)), el('span', { class: 'pop-row-text', text: member.name }), card.member_ids.includes(member.id) ? el('span', { class: 'pop-check', icon: 'check' }) : null)) : el('p', { class: 'muted-block', text: 'Aucun membre sur ce tableau.' })),
     labels: () => {
       const wrap = el('div', { class: 'label-picker' });
       const list = () => wrap.replaceChildren(
@@ -1607,7 +1752,7 @@
 
   const isTyping = () => { const field = document.activeElement; return Boolean(field?.matches('input, textarea') && field.value) || !descriptionEditor.hidden; };
   const checkBoard = async () => {
-    if (checking || document.hidden || drag || writes.pending) return;
+    if (checking || document.hidden || drag || writes.pending || $('.picker-backdrop')) return;
     checking = true;
     try {
       const { count } = writes;
@@ -1615,7 +1760,7 @@
       // Session expirée, tableau supprimé ou accès retiré : la page rechargée dit pourquoi, sans couper une saisie.
       if (response.type === 'opaqueredirect' || response.headers.get('X-Atlas-Board') === 'closed') { if (!isTyping()) location.reload(); return; }
       const html = response.status === 200 ? await response.text() : '';
-      if (drag || writes.pending || count !== writes.count) return;
+      if (drag || writes.pending || count !== writes.count || $('.picker-backdrop')) return;
       if (html) {
         const page = new DOMParser().parseFromString(html, 'text/html');
         const fresh = $('[data-board]', page);

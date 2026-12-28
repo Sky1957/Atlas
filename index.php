@@ -102,7 +102,7 @@ $boardData = [
     'user_id' => (int)$user['id'],
     'labels' => array_values($labels),
     'label_colors' => LABEL_COLORS,
-    'members' => array_map(static fn(array $member): array => ['id' => (int)$member['id'], 'name' => $member['name'], 'initials' => initials($member['name'])], $members),
+    'members' => array_map(static fn(array $member): array => ['id' => (int)$member['id'], 'name' => $member['name'], 'initials' => initials($member['name']), 'photo' => avatar_url($member['avatar'])], $members),
     'lists' => array_map(static fn(array $list): array => ['id' => (int)$list['id'], 'name' => $list['name'], 'color' => $list['color'] ?? ''], $lists),
     'automations' => board_automations($projectId),
     'automation_triggers' => AUTOMATION_TRIGGERS,
@@ -138,8 +138,8 @@ layout_start($project['name'], $user, 'board', ['board_id' => $projectId, 'board
             <div class="filter-group"><span class="field-title">Mots-clés</span><input type="search" data-filter-text placeholder="Saisissez un mot-clé…"></div>
             <div class="filter-group" data-live="filter-members"><span class="field-title">Membres</span>
                 <label class="check-row"><input type="checkbox" data-filter-member="none"><span class="avatar avatar-xs avatar-more">?</span> Aucun membre</label>
-                <label class="check-row"><input type="checkbox" data-filter-member="<?= (int)$user['id'] ?>"><span class="avatar avatar-xs"><?= e(initials($user['name'])) ?></span> Cartes qui me sont assignées</label>
-                <?php foreach ($members as $member): if ((int)$member['id'] === (int)$user['id']) continue; ?><label class="check-row"><input type="checkbox" data-filter-member="<?= (int)$member['id'] ?>"><span class="avatar avatar-xs"><?= e(initials($member['name'])) ?></span> <?= e($member['name']) ?></label><?php endforeach; ?>
+                <label class="check-row"><input type="checkbox" data-filter-member="<?= (int)$user['id'] ?>"><span class="avatar avatar-xs"><?= avatar_face($user['name'], $user['avatar']) ?></span> Cartes qui me sont assignées</label>
+                <?php foreach ($members as $member): if ((int)$member['id'] === (int)$user['id']) continue; ?><label class="check-row"><input type="checkbox" data-filter-member="<?= (int)$member['id'] ?>"><span class="avatar avatar-xs"><?= avatar_face($member['name'], $member['avatar']) ?></span> <?= e($member['name']) ?></label><?php endforeach; ?>
             </div>
             <div class="filter-group"><span class="field-title">Échéance</span>
                 <label class="check-row"><input type="checkbox" data-filter-due="none"> Pas de date</label>
@@ -150,7 +150,7 @@ layout_start($project['name'], $user, 'board', ['board_id' => $projectId, 'board
             <div class="filter-group"><span class="field-title">Étiquettes</span><div data-filter-labels></div></div>
             <button type="button" class="filter-clear" data-filter-clear>Effacer les filtres</button>
         </div></details>
-        <div class="board-members" data-live="avatars" title="Membres du tableau"><?php foreach (array_slice($members, 0, 6) as $member): ?><span class="avatar avatar-sm" title="<?= e($member['name']) ?>"><?= e(initials($member['name'])) ?></span><?php endforeach; ?><?php if (count($members) > 6): ?><span class="avatar avatar-sm avatar-more">+<?= count($members) - 6 ?></span><?php endif; ?></div>
+        <div class="board-members" data-live="avatars" title="Membres du tableau"><?php foreach (array_slice($members, 0, 6) as $member): ?><span class="avatar avatar-sm" title="<?= e($member['name']) ?>"><?= avatar_face($member['name'], $member['avatar']) ?></span><?php endforeach; ?><?php if (count($members) > 6): ?><span class="avatar avatar-sm avatar-more">+<?= count($members) - 6 ?></span><?php endif; ?></div>
         <?php if ($canManageProject): ?><button class="board-button" type="button" data-open-members><?= icon('share') ?> Partager</button><?php endif; ?>
         <details class="board-menu dropdown"><summary class="board-button" aria-label="Menu du tableau"><?= icon('more') ?></summary><div class="dropdown-panel dropdown-right">
             <h3>Menu du tableau</h3>
@@ -283,7 +283,7 @@ layout_start($project['name'], $user, 'board', ['board_id' => $projectId, 'board
     <div class="modal-header"><div><span class="eyebrow">Partager le tableau</span><h2>Membres</h2></div><button class="mini-button" type="button" data-close-members aria-label="Fermer"><?= icon('close') ?></button></div>
     <div data-live="members">
     <?php if ($availableUsers): ?><form data-live-form method="post" action="<?= $actionUrl ?>" class="inline-form"><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="add_project_member"><input type="hidden" name="project_id" value="<?= $projectId ?>"><select name="user_id" required aria-label="Personne à ajouter"><?php foreach ($availableUsers as $candidate): ?><option value="<?= (int)$candidate['id'] ?>"><?= e($candidate['name'] . ($showEmails ? ' · ' . $candidate['email'] : '')) ?></option><?php endforeach; ?></select><button class="button primary" type="submit">Ajouter</button></form><?php else: ?><p class="muted-block">Tous les utilisateurs actifs sont déjà membres de ce tableau.</p><?php endif; ?>
-    <div class="member-list"><?php foreach ($members as $member): ?><div class="member-row"><span class="avatar avatar-sm"><?= e(initials($member['name'])) ?></span><span class="member-info"><b><?= e($member['name']) ?></b><small><?= e(implode(' · ', array_filter([$showEmails ? $member['email'] : '', (int)$member['id'] === (int)$project['owner_id'] ? 'Propriétaire' : '']))) ?></small></span><?php if ((int)$member['id'] !== (int)$project['owner_id']): ?><form data-live-form method="post" action="<?= $actionUrl ?>" data-confirm="Retirer <?= e($member['name']) ?> de ce tableau ?"><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="remove_project_member"><input type="hidden" name="project_id" value="<?= $projectId ?>"><input type="hidden" name="user_id" value="<?= (int)$member['id'] ?>"><button class="mini-button danger-mini" type="submit">Retirer</button></form><?php endif; ?></div><?php endforeach; ?></div>
+    <div class="member-list"><?php foreach ($members as $member): ?><div class="member-row"><span class="avatar avatar-sm"><?= avatar_face($member['name'], $member['avatar']) ?></span><span class="member-info"><b><?= e($member['name']) ?></b><small><?= e(implode(' · ', array_filter([$showEmails ? $member['email'] : '', (int)$member['id'] === (int)$project['owner_id'] ? 'Propriétaire' : '']))) ?></small></span><?php if ((int)$member['id'] !== (int)$project['owner_id']): ?><form data-live-form method="post" action="<?= $actionUrl ?>" data-confirm="Retirer <?= e($member['name']) ?> de ce tableau ?"><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="remove_project_member"><input type="hidden" name="project_id" value="<?= $projectId ?>"><input type="hidden" name="user_id" value="<?= (int)$member['id'] ?>"><button class="mini-button danger-mini" type="submit">Retirer</button></form><?php endif; ?></div><?php endforeach; ?></div>
     </div>
 </div></div>
 

@@ -84,12 +84,13 @@ function update_fetch_release(): array
 }
 
 // Dernier état connu ; interroge GitHub si $force ou si la vérification date de plus de 12 h.
-function update_state(bool $force = false): array
+// $cached : ne lit que le dernier état, sans jamais attendre GitHub.
+function update_state(bool $force = false, bool $cached = false): array
 {
     $path = update_private_dir() . DIRECTORY_SEPARATOR . 'update.json';
     $state = is_file($path) ? json_decode((string)@file_get_contents($path), true) : null;
     if (!is_array($state) || ($state['repo'] ?? '') !== ATLAS_REPO) $state = ['repo' => ATLAS_REPO, 'checked_at' => 0, 'release' => null, 'error' => ''];
-    if (update_configured() && ($force || time() - (int)$state['checked_at'] > UPDATE_CHECK_SECONDS)) {
+    if (!$cached && update_configured() && ($force || time() - (int)$state['checked_at'] > UPDATE_CHECK_SECONDS)) {
         $state['error'] = '';
         try {
             $state['release'] = update_fetch_release();

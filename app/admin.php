@@ -21,13 +21,13 @@ $sections = [
 $requestedSection = $_GET['section'] ?? 'overview';
 $activeSection = is_string($requestedSection) && isset($sections[$requestedSection]) ? $requestedSection : 'overview';
 
-$users = $pdo->query('SELECT u.id, u.name, u.email, u.role, u.permissions, u.login_mode, u.twofa_email, u.totp_secret, u.is_active, u.last_login_at, u.created_at, (SELECT COUNT(*) FROM card_members cm JOIN tasks t ON t.id = cm.task_id WHERE cm.user_id = u.id AND t.archived = 0) AS card_count FROM users u ORDER BY u.created_at DESC, u.id DESC')->fetchAll();
+$users = $pdo->query('SELECT u.id, u.name, u.email, u.role, u.avatar, u.permissions, u.login_mode, u.twofa_email, u.totp_secret, u.is_active, u.last_login_at, u.created_at, (SELECT COUNT(*) FROM card_members cm JOIN tasks t ON t.id = cm.task_id WHERE cm.user_id = u.id AND t.archived = 0) AS card_count FROM users u ORDER BY u.created_at DESC, u.id DESC')->fetchAll();
 $projects = $pdo->query('SELECT p.*, u.name AS owner_name, w.name AS workspace_name,
     (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.archived = 0) AS task_count,
     (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.archived = 0 AND t.completed = 1) AS done_count,
     (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = p.id) AS member_count
     FROM projects p JOIN users u ON u.id = p.owner_id LEFT JOIN workspaces w ON w.id = p.workspace_id ORDER BY p.created_at DESC, p.id DESC')->fetchAll();
-$auditLogs = $pdo->query('SELECT a.*, u.name FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.created_at DESC, a.id DESC LIMIT 40')->fetchAll();
+$auditLogs = $pdo->query('SELECT a.*, u.name, u.avatar FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.created_at DESC, a.id DESC LIMIT 40')->fetchAll();
 $failedStmt = $pdo->prepare('SELECT COUNT(*) FROM login_attempts WHERE successful = 0 AND created_at >= ?');
 $failedStmt->execute([date('Y-m-d H:i:s', time() - 86400)]);
 $overdueStmt = $pdo->prepare('SELECT COUNT(*) FROM tasks WHERE archived = 0 AND completed = 0 AND due_done = 0 AND due_date IS NOT NULL AND due_date < ?');
@@ -133,17 +133,17 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
             </article>
             <article class="adm-card">
                 <div class="adm-card-head"><div><h2>Derniers inscrits</h2></div><a class="adm-link" href="<?= e($sectionUrl('users')) ?>">Tout voir <?= icon('next') ?></a></div>
-                <ul class="adm-people"><?php foreach (array_slice($users, 0, 5) as $item): ?><li><span class="avatar avatar-sm"><?= e(initials($item['name'])) ?></span><span><b><?= e($item['name']) ?></b><small><?= e($roleNames[$item['role']] ?? $item['role']) ?> · <?= e(format_datetime($item['created_at'])) ?></small></span></li><?php endforeach; ?></ul>
+                <ul class="adm-people"><?php foreach (array_slice($users, 0, 5) as $item): ?><li><span class="avatar avatar-sm"><?= avatar_face($item['name'], $item['avatar']) ?></span><span><b><?= e($item['name']) ?></b><small><?= e($roleNames[$item['role']] ?? $item['role']) ?> · <?= e(format_datetime($item['created_at'])) ?></small></span></li><?php endforeach; ?></ul>
             </article>
             <article class="adm-card adm-span-2">
                 <div class="adm-card-head"><div><h2>Dernières actions</h2></div><a class="adm-link" href="<?= e($sectionUrl('security')) ?>">Journal complet <?= icon('next') ?></a></div>
-                <ul class="adm-timeline"><?php foreach (array_slice($auditLogs, 0, 6) as $log): ?><li><span class="avatar avatar-xs"><?= e(initials($log['name'] ?: 'Système')) ?></span><span><b><?= e($log['name'] ?: 'Système') ?></b> · <?= e($auditNames[$log['action']] ?? $log['action']) ?></span><small><?= e(format_datetime($log['created_at'])) ?></small></li><?php endforeach; ?><?php if (!$auditLogs): ?><li class="muted-block">Rien pour l’instant.</li><?php endif; ?></ul>
+                <ul class="adm-timeline"><?php foreach (array_slice($auditLogs, 0, 6) as $log): ?><li><span class="avatar avatar-xs"><?= avatar_face($log['name'] ?: 'Système', $log['avatar']) ?></span><span><b><?= e($log['name'] ?: 'Système') ?></b> · <?= e($auditNames[$log['action']] ?? $log['action']) ?></span><small><?= e(format_datetime($log['created_at'])) ?></small></li><?php endforeach; ?><?php if (!$auditLogs): ?><li class="muted-block">Rien pour l’instant.</li><?php endif; ?></ul>
             </article>
         </div>
 
     <?php elseif ($activeSection === 'users' && $account): $isMe = (int)$account['id'] === (int)$user['id']; $accountId = (int)$account['id']; $isOn = (int)$account['is_active'] === 1; ?>
         <a class="adm-link adm-back" href="<?= e($sectionUrl('users')) ?>"><?= icon('back') ?> Tous les comptes</a>
-        <article class="adm-card adm-account-head"><span class="avatar avatar-lg"><?= e(initials($account['name'])) ?></span><div><h2><?= e($account['name']) ?><?= $isMe ? ' <em class="adm-you">vous</em>' : '' ?></h2><p class="adm-muted"><?= e($account['email']) ?> · inscrit le <?= e(format_datetime($account['created_at'])) ?> · dernière connexion : <?= $account['last_login_at'] ? e(format_datetime($account['last_login_at'])) : 'jamais' ?></p></div><span class="adm-status <?= $isOn ? 'is-on' : 'is-off' ?>"><?= $isOn ? 'Actif' : 'Désactivé' ?></span></article>
+        <article class="adm-card adm-account-head"><span class="avatar avatar-lg"><?= avatar_face($account['name'], $account['avatar']) ?></span><div><h2><?= e($account['name']) ?><?= $isMe ? ' <em class="adm-you">vous</em>' : '' ?></h2><p class="adm-muted"><?= e($account['email']) ?> · inscrit le <?= e(format_datetime($account['created_at'])) ?> · dernière connexion : <?= $account['last_login_at'] ? e(format_datetime($account['last_login_at'])) : 'jamais' ?></p></div><span class="adm-status <?= $isOn ? 'is-on' : 'is-off' ?>"><?= $isOn ? 'Actif' : 'Désactivé' ?></span></article>
         <div class="adm-grid adm-grid-account">
             <article class="adm-card">
                 <div class="adm-card-head"><div><h2>Rôle et permissions</h2><p>Le rôle donne les droits de départ. Cochez ou décochez ensuite pour cette personne.</p></div></div>
@@ -198,7 +198,7 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
                 <div class="adm-row adm-row-head"><span>Utilisateur</span><span>Rôle</span><span>Statut</span><span>Dernière connexion</span><span></span></div>
                 <?php foreach ($users as $item): $isMe = (int)$item['id'] === (int)$user['id']; ?>
                 <div class="adm-row" data-adm-row>
-                    <span class="adm-user"><span class="avatar avatar-sm"><?= e(initials($item['name'])) ?></span><span><b><?= e($item['name']) ?><?= $isMe ? ' <em class="adm-you">vous</em>' : '' ?></b><small><?= e($item['email']) ?> · <?= (int)$item['card_count'] ?> carte(s)</small></span></span>
+                    <span class="adm-user"><span class="avatar avatar-sm"><?= avatar_face($item['name'], $item['avatar']) ?></span><span><b><?= e($item['name']) ?><?= $isMe ? ' <em class="adm-you">vous</em>' : '' ?></b><small><?= e($item['email']) ?> · <?= (int)$item['card_count'] ?> carte(s)</small></span></span>
                     <span class="adm-role"><?= e($roleNames[$item['role']] ?? $item['role']) ?><?php if ($item['role'] !== 'admin' && permission_overrides($item)): ?> <em class="adm-you">personnalisé</em><?php endif; ?></span>
                     <span><span class="adm-status <?= (int)$item['is_active'] ? 'is-on' : 'is-off' ?>"><?= (int)$item['is_active'] ? 'Actif' : 'Désactivé' ?></span></span>
                     <span class="adm-muted"><?= $item['last_login_at'] ? e(format_datetime($item['last_login_at'])) : 'Jamais' ?></span>
@@ -277,7 +277,7 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
             </article>
             <article class="adm-card adm-span-2">
                 <div class="adm-card-head"><div><h2>Journal d’audit</h2><p>Les 40 dernières actions.</p></div><label class="adm-search"><span aria-hidden="true"><?= icon('search') ?></span><input type="search" placeholder="Filtrer…" data-adm-filter="audit" aria-label="Filtrer le journal"></label></div>
-                <ul class="adm-timeline" data-adm-rows="audit"><?php foreach ($auditLogs as $log): ?><li data-adm-row><span class="avatar avatar-xs"><?= e(initials($log['name'] ?: 'Système')) ?></span><span><b><?= e($log['name'] ?: 'Système') ?></b> · <?= e($auditNames[$log['action']] ?? $log['action']) ?> <span class="adm-muted"><?= e($log['entity_type']) ?> #<?= e((string)$log['entity_id']) ?></span></span><small><?= e(format_datetime($log['created_at'])) ?></small></li><?php endforeach; ?></ul>
+                <ul class="adm-timeline" data-adm-rows="audit"><?php foreach ($auditLogs as $log): ?><li data-adm-row><span class="avatar avatar-xs"><?= avatar_face($log['name'] ?: 'Système', $log['avatar']) ?></span><span><b><?= e($log['name'] ?: 'Système') ?></b> · <?= e($auditNames[$log['action']] ?? $log['action']) ?> <span class="adm-muted"><?= e($log['entity_type']) ?> #<?= e((string)$log['entity_id']) ?></span></span><small><?= e(format_datetime($log['created_at'])) ?></small></li><?php endforeach; ?></ul>
             </article>
         </div>
     <?php endif; ?>

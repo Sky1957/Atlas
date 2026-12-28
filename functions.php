@@ -78,7 +78,7 @@ function current_user(): ?array
     if (empty($_SESSION['user_id'])) {
         return $user = null;
     }
-    $stmt = db()->prepare('SELECT id, name, email, role, permissions, theme, custom_theme, is_active, last_login_at, password_hash FROM users WHERE id = ? LIMIT 1');
+    $stmt = db()->prepare('SELECT id, name, email, role, permissions, avatar, theme, custom_theme, is_active, last_login_at, password_hash FROM users WHERE id = ? LIMIT 1');
     $stmt->execute([(int)$_SESSION['user_id']]);
     $user = $stmt->fetch() ?: null;
     // Changer le mot de passe ferme les autres sessions ouvertes sur ce compte.
@@ -361,6 +361,17 @@ function initials(?string $name, string $fallback = '?'): string
     return $letters !== '' ? $letters : $fallback;
 }
 
+function avatar_url(?string $photo): string
+{
+    return $photo ? route_url('attachment', ['avatar' => $photo]) : '';
+}
+
+// Contenu d'une pastille : la photo de la personne, sinon ses initiales.
+function avatar_face(?string $name, ?string $photo): string
+{
+    return $photo ? '<img src="' . e(avatar_url($photo)) . '" alt="" draggable="false">' : e(initials($name));
+}
+
 function layout_start(string $title, array $user, string $active = 'dashboard', array $options = []): void
 {
     global $layout_workspaces, $layout_workspace, $layout_user;
@@ -368,7 +379,7 @@ function layout_start(string $title, array $user, string $active = 'dashboard', 
     // Une mise à jour en direct ne doit pas consommer le message destiné à la prochaine page.
     $flash = is_fetch_request() ? null : get_flash();
     $theme = current_theme();
-    $userInitials = initials($user['name']);
+    $userFace = avatar_face($user['name'], $user['avatar']);
     $layout_workspaces = workspace_list($user);
     $layout_workspace = active_workspace($user);
     $workspace = $layout_workspace;
@@ -377,7 +388,7 @@ function layout_start(string $title, array $user, string $active = 'dashboard', 
     $boardColor = isset($options['board_color']) ? color_value($options['board_color']) : null;
     $bodyClass = trim(($boardColor ? 'is-board' : '') . ' ' . ($options['body_class'] ?? ''));
     ?><!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf-token" content="<?= e(csrf_token()) ?>"><meta name="atlas-icons" content="<?= e(asset_url('assets/icons.svg')) ?>"><meta name="action-endpoint" content="<?= e(route_url('action')) ?>"><link rel="author" type="text/plain" href="<?= e(app_url('humans.txt')) ?>"><title><?= e($title) ?> · <?= APP_NAME ?></title><?= style_links() ?></head><body class="<?= e($bodyClass) ?>" data-deny="<?= e(implode(' ', array_filter(array_keys(PERMISSIONS), static fn(string $key): bool => !user_can($user, $key)))) ?>"<?= $boardColor ? color_style('board', $boardColor) : '' ?>>
-<header class="topnav"><button class="topnav-icon" type="button" data-sidebar-toggle aria-label="Afficher ou masquer le menu" aria-expanded="true"><?= icon('menu') ?></button><a class="topnav-brand" href="<?= e(route_url()) ?>"><span class="brand-mark">A</span><b><?= e(APP_NAME) ?></b></a><button class="topnav-workspace" type="button" data-open-workspace><span class="ws-mark"<?= color_style('mark', $workspace['color'] ?? null) ?>><?= e(initials($workspace['name'] ?? 'Atlas')) ?></span><span><?= e($workspace['name'] ?? 'Aucun espace') ?></span><i><?= icon('down') ?></i></button><?php if ($workspace && can_create_project($user, $workspace)): ?><button class="topnav-create" type="button" data-open-project>Créer</button><?php endif; ?><span class="topnav-spacer"></span><label class="topnav-search"><span aria-hidden="true"><?= icon('search') ?></span><input id="globalSearch" type="search" placeholder="Rechercher (Ctrl+K)" autocomplete="off"></label><div class="notif" data-notif><button class="topnav-icon notif-bell" type="button" data-notif-toggle aria-label="Notifications" aria-expanded="false"><?= icon('bell') ?><span class="notif-count" data-notif-count hidden>0</span></button><div class="notif-panel" data-notif-panel hidden><div class="notif-head"><b>Notifications</b><button type="button" class="link-button" data-notif-read-all>Tout marquer comme lu</button></div><div class="notif-list" data-notif-list><p class="notif-empty">Chargement…</p></div></div></div><details class="user-menu"><summary class="avatar" title="<?= e($user['name']) ?>"><?= e($userInitials) ?></summary><div class="user-menu-panel"><span class="um-section">Compte</span><div class="user-menu-head"><span class="avatar avatar-lg"><?= e($userInitials) ?></span><span><b><?= e($user['name']) ?></b><small><?= e($user['email']) ?></small></span></div><a href="<?= e(route_url('profile')) ?>">Gérer le compte</a><hr><span class="um-section"><?= e(APP_NAME) ?></span><a href="<?= e(route_url('profile')) ?>">Profil et visibilité</a><a href="<?= e(route_url('profile', [], 'activite')) ?>">Activité</a><a href="<?= e(route_url('', [], 'mes-cartes')) ?>">Cartes</a><a href="<?= e(route_url('profile', [], 'themes')) ?>">Paramètres</a><?php if ($user['role'] === 'admin'): ?><a href="<?= e(route_url('admin')) ?>">Panel admin</a><?php endif; ?><details class="um-sub"><summary>Thème <i><?= icon('right') ?></i></summary><div class="um-themes"><?php foreach (array_map(static fn(array $item): string => $item['name'], THEMES) + ($user['custom_theme'] ? [$user['custom_theme'] => 'Mon thème'] : []) as $themeId => $themeName): $themeVars = theme_variables(theme_colors($themeId)); ?><form method="post" action="<?= e(route_url('action')) ?>"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="toggle_theme"><input type="hidden" name="theme" value="<?= e($themeId) ?>"><input type="hidden" name="return_to" value="<?= e($_SERVER['REQUEST_URI'] ?? route_url()) ?>"><button type="submit" class="<?= $theme === $themeId ? 'is-current' : '' ?>"><svg class="um-dot" viewBox="0 0 12 12" aria-hidden="true"><path fill="<?= $themeVars['bg'] ?>" d="M0 0h12v12H0z"/><path fill="<?= $themeVars['fill'] ?>" d="M12 0v12H0z"/></svg><?= e($themeName) ?><?= $theme === $themeId ? ' ' . icon('check') : '' ?></button></form><?php endforeach; ?><a href="<?= e(route_url('profile', [], 'mon-theme')) ?>">Créer mon thème…</a></div></details><hr><button type="button" data-open-workspace>Créer un espace de travail</button><hr><button type="button" data-open-shortcuts>Raccourcis</button><hr><form method="post" action="<?= e(route_url('logout')) ?>"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><button type="submit">Se déconnecter</button></form></div></details></header>
+<header class="topnav"><button class="topnav-icon" type="button" data-sidebar-toggle aria-label="Afficher ou masquer le menu" aria-expanded="true"><?= icon('menu') ?></button><a class="topnav-brand" href="<?= e(route_url()) ?>"><span class="brand-mark">A</span><b><?= e(APP_NAME) ?></b></a><button class="topnav-workspace" type="button" data-open-workspace><span class="ws-mark"<?= color_style('mark', $workspace['color'] ?? null) ?>><?= e(initials($workspace['name'] ?? 'Atlas')) ?></span><span><?= e($workspace['name'] ?? 'Aucun espace') ?></span><i><?= icon('down') ?></i></button><?php if ($workspace && can_create_project($user, $workspace)): ?><button class="topnav-create" type="button" data-open-project>Créer</button><?php endif; ?><span class="topnav-spacer"></span><label class="topnav-search"><span aria-hidden="true"><?= icon('search') ?></span><input id="globalSearch" type="search" placeholder="Rechercher (Ctrl+K)" autocomplete="off"></label><div class="notif" data-notif><button class="topnav-icon notif-bell" type="button" data-notif-toggle aria-label="Notifications" aria-expanded="false"><?= icon('bell') ?><span class="notif-count" data-notif-count hidden>0</span></button><div class="notif-panel" data-notif-panel hidden><div class="notif-head"><b>Notifications</b><button type="button" class="link-button" data-notif-read-all>Tout marquer comme lu</button></div><div class="notif-list" data-notif-list><p class="notif-empty">Chargement…</p></div></div></div><details class="user-menu"><summary class="avatar" title="<?= e($user['name']) ?>"><?= $userFace ?></summary><div class="user-menu-panel"><span class="um-section">Compte</span><div class="user-menu-head"><span class="avatar avatar-lg"><?= $userFace ?></span><span><b><?= e($user['name']) ?></b><small><?= e($user['email']) ?></small></span></div><a href="<?= e(route_url('profile')) ?>">Gérer le compte</a><hr><span class="um-section"><?= e(APP_NAME) ?></span><a href="<?= e(route_url('profile')) ?>">Profil et visibilité</a><a href="<?= e(route_url('profile', [], 'activite')) ?>">Activité</a><a href="<?= e(route_url('', [], 'mes-cartes')) ?>">Cartes</a><a href="<?= e(route_url('profile', [], 'themes')) ?>">Paramètres</a><?php if ($user['role'] === 'admin'): ?><a href="<?= e(route_url('admin')) ?>">Panel admin</a><?php endif; ?><details class="um-sub"><summary>Thème <i><?= icon('right') ?></i></summary><div class="um-themes"><?php foreach (array_map(static fn(array $item): string => $item['name'], THEMES) + ($user['custom_theme'] ? [$user['custom_theme'] => 'Mon thème'] : []) as $themeId => $themeName): $themeVars = theme_variables(theme_colors($themeId)); ?><form method="post" action="<?= e(route_url('action')) ?>"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="toggle_theme"><input type="hidden" name="theme" value="<?= e($themeId) ?>"><input type="hidden" name="return_to" value="<?= e($_SERVER['REQUEST_URI'] ?? route_url()) ?>"><button type="submit" class="<?= $theme === $themeId ? 'is-current' : '' ?>"><svg class="um-dot" viewBox="0 0 12 12" aria-hidden="true"><path fill="<?= $themeVars['bg'] ?>" d="M0 0h12v12H0z"/><path fill="<?= $themeVars['fill'] ?>" d="M12 0v12H0z"/></svg><?= e($themeName) ?><?= $theme === $themeId ? ' ' . icon('check') : '' ?></button></form><?php endforeach; ?><a href="<?= e(route_url('profile', [], 'mon-theme')) ?>">Créer mon thème…</a></div></details><hr><button type="button" data-open-workspace>Créer un espace de travail</button><hr><button type="button" data-open-shortcuts>Raccourcis</button><hr><form method="post" action="<?= e(route_url('logout')) ?>"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><button type="submit">Se déconnecter</button></form></div></details></header>
 <div class="app-shell"><aside class="sidebar" id="sidebar"><div class="sidebar-section"><span class="nav-label">Vos tableaux</span><?php if ($workspace && can_create_project($user, $workspace)): ?><button class="sidebar-add" type="button" data-open-project title="Créer un tableau"><?= icon('plus') ?></button><?php endif; ?></div><nav class="board-nav" data-live="nav"><?php foreach ($boards as $board): ?><a class="board-nav-item <?= (int)$board['id'] === $currentBoardId ? 'active' : '' ?>" href="<?= e(route_url('', ['project' => (int)$board['id']])) ?>"><span class="board-nav-swatch"<?= color_style('mark', $board['color'] ?? null) ?>></span><span><?= e($board['name']) ?></span></a><?php endforeach; ?><?php if (!$boards): ?><p class="sidebar-empty">Aucun tableau pour l’instant.</p><?php endif; ?></nav></aside><main class="main-content"><?php if ($flash): ?><div class="flash <?= e($flash['type']) ?>" role="status" aria-live="polite"><span><?= e($flash['message']) ?></span><button type="button" class="flash-close" aria-label="Fermer"><?= icon('close') ?></button></div><?php endif; ?><div class="page-content">
     <?php
 }
@@ -573,7 +584,7 @@ function render_card_front(array $task, array $labels, array $membersById): stri
     if ((int)($task['check_total'] ?? 0) > 0) $badges .= '<span class="badge' . ((int)$task['check_done'] === (int)$task['check_total'] ? ' badge-complete' : '') . '" title="Checklist">' . icon('checklist') . ' ' . (int)$task['check_done'] . '/' . (int)$task['check_total'] . '</span>';
     if ($memberIds) {
         $badges .= '<span class="card-members">';
-        foreach ($memberIds as $userId) $badges .= '<span class="avatar avatar-xs" title="' . e($membersById[$userId]['name']) . '">' . e(initials($membersById[$userId]['name'])) . '</span>';
+        foreach ($memberIds as $userId) $badges .= '<span class="avatar avatar-xs" title="' . e($membersById[$userId]['name']) . '">' . avatar_face($membersById[$userId]['name'], $membersById[$userId]['avatar']) . '</span>';
         $badges .= '</span>';
     }
     if ($badges !== '') $html .= '<div class="card-badges">' . $badges . '</div>';
@@ -672,7 +683,7 @@ function due_state(?string $date): string
 
 function project_members(int $projectId): array
 {
-    $stmt = db()->prepare('SELECT u.id, u.name, u.email, u.role FROM users u JOIN project_members pm ON pm.user_id = u.id WHERE pm.project_id = ? AND u.is_active = 1 ORDER BY u.name');
+    $stmt = db()->prepare('SELECT u.id, u.name, u.email, u.role, u.avatar FROM users u JOIN project_members pm ON pm.user_id = u.id WHERE pm.project_id = ? AND u.is_active = 1 ORDER BY u.name');
     $stmt->execute([$projectId]);
     return $stmt->fetchAll();
 }
@@ -700,12 +711,12 @@ function card_details(int $taskId, array $user): array
         $checklists[] = ['id' => (int)$checklist['id'], 'title' => $checklist['title'], 'items' => array_map(static fn(array $item): array => ['id' => (int)$item['id'], 'text' => $item['text'], 'done' => (int)$item['done'] === 1, 'start' => $item['start_date'] ?? '', 'due' => $item['due_date'] ?? '', 'user_id' => (int)$item['user_id']], $items->fetchAll())];
     }
     $feed = [];
-    $stmt = $pdo->prepare('SELECT c.id, c.body, c.created_at, c.user_id, u.name FROM comments c LEFT JOIN users u ON u.id = c.user_id WHERE c.task_id = ? ORDER BY c.created_at DESC, c.id DESC LIMIT 100');
+    $stmt = $pdo->prepare('SELECT c.id, c.body, c.created_at, c.user_id, u.name, u.avatar FROM comments c LEFT JOIN users u ON u.id = c.user_id WHERE c.task_id = ? ORDER BY c.created_at DESC, c.id DESC LIMIT 100');
     $stmt->execute([$taskId]);
-    foreach ($stmt->fetchAll() as $row) $feed[] = ['type' => 'comment', 'id' => (int)$row['id'], 'author' => $row['name'] ?? 'Ancien membre', 'initials' => initials($row['name'] ?? '?'), 'text' => $row['body'], 'at' => $row['created_at'], 'when' => format_datetime($row['created_at']), 'can_delete' => (int)$row['user_id'] === (int)$user['id'] || user_can($user, 'moderate_comments')];
-    $stmt = $pdo->prepare('SELECT e.id, e.text, e.created_at, u.name FROM card_events e LEFT JOIN users u ON u.id = e.user_id WHERE e.task_id = ? ORDER BY e.created_at DESC, e.id DESC LIMIT 100');
+    foreach ($stmt->fetchAll() as $row) $feed[] = ['type' => 'comment', 'id' => (int)$row['id'], 'author' => $row['name'] ?? 'Ancien membre', 'initials' => initials($row['name'] ?? '?'), 'photo' => avatar_url($row['avatar']), 'text' => $row['body'], 'at' => $row['created_at'], 'when' => format_datetime($row['created_at']), 'can_delete' => (int)$row['user_id'] === (int)$user['id'] || user_can($user, 'moderate_comments')];
+    $stmt = $pdo->prepare('SELECT e.id, e.text, e.created_at, u.name, u.avatar FROM card_events e LEFT JOIN users u ON u.id = e.user_id WHERE e.task_id = ? ORDER BY e.created_at DESC, e.id DESC LIMIT 100');
     $stmt->execute([$taskId]);
-    foreach ($stmt->fetchAll() as $row) $feed[] = ['type' => 'event', 'id' => (int)$row['id'], 'author' => $row['name'] ?? 'Ancien membre', 'initials' => initials($row['name'] ?? '?'), 'text' => $row['text'], 'at' => $row['created_at'], 'when' => format_datetime($row['created_at'])];
+    foreach ($stmt->fetchAll() as $row) $feed[] = ['type' => 'event', 'id' => (int)$row['id'], 'author' => $row['name'] ?? 'Ancien membre', 'initials' => initials($row['name'] ?? '?'), 'photo' => avatar_url($row['avatar']), 'text' => $row['text'], 'at' => $row['created_at'], 'when' => format_datetime($row['created_at'])];
     usort($feed, static fn(array $a, array $b): int => [$b['at'], $b['id']] <=> [$a['at'], $a['id']]);
     $attachments = [];
     $stmt = $pdo->prepare('SELECT id, filename, mime, size, created_at FROM attachments WHERE task_id = ? ORDER BY created_at DESC, id DESC');
@@ -742,7 +753,7 @@ function card_details(int $taskId, array $user): array
 function notify(int $userId, ?int $taskId, string $type, string $text): void
 {
     $actorId = isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null;
-    if ($userId <= 0 || ($type !== 'due' && $userId === $actorId)) return;
+    if ($userId <= 0 || (!in_array($type, ['due', 'update'], true) && $userId === $actorId)) return;
     try {
         db()->prepare('INSERT INTO notifications (user_id, actor_id, task_id, type, text) VALUES (?, ?, ?, ?, ?)')->execute([$userId, $actorId, $taskId, $type, text_substr($text, 0, 600)]);
     } catch (Throwable $e) {
@@ -765,9 +776,25 @@ function generate_due_notifications(int $userId): void
     }
 }
 
+// Prévient un administrateur une seule fois par version, et retire l'avis une fois la version installée ou dépassée.
+function generate_update_notification(int $userId): void
+{
+    try {
+        $update = update_state(false, true);
+        $text = $update['available'] ? 'La version ' . $update['release']['version'] . ' d’Atlas est disponible.' : '';
+        $stmt = db()->prepare("SELECT id, text FROM notifications WHERE user_id = ? AND type = 'update'");
+        $stmt->execute([$userId]);
+        $known = array_column($stmt->fetchAll(), 'text', 'id');
+        foreach ($known as $id => $old) if ($old !== $text) db()->prepare('DELETE FROM notifications WHERE id = ?')->execute([$id]);
+        if ($text !== '' && !in_array($text, $known, true)) notify($userId, null, 'update', $text);
+    } catch (Throwable $e) {
+        atlas_debug_log($e);
+    }
+}
+
 function user_notifications(int $userId, int $limit = 30): array
 {
-    $stmt = db()->prepare('SELECT n.id, n.type, n.text, n.read_at, n.created_at, n.task_id, t.project_id, u.name AS actor_name FROM notifications n LEFT JOIN tasks t ON t.id = n.task_id LEFT JOIN users u ON u.id = n.actor_id WHERE n.user_id = ? ORDER BY n.created_at DESC, n.id DESC LIMIT ' . max(1, min(100, $limit)));
+    $stmt = db()->prepare('SELECT n.id, n.type, n.text, n.read_at, n.created_at, n.task_id, t.project_id, u.name AS actor_name, u.avatar AS actor_avatar FROM notifications n LEFT JOIN tasks t ON t.id = n.task_id LEFT JOIN users u ON u.id = n.actor_id WHERE n.user_id = ? ORDER BY n.created_at DESC, n.id DESC LIMIT ' . max(1, min(100, $limit)));
     $stmt->execute([$userId]);
     $unread = db()->prepare('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL');
     $unread->execute([$userId]);
@@ -775,8 +802,8 @@ function user_notifications(int $userId, int $limit = 30): array
         'unread' => (int)$unread->fetchColumn(),
         'items' => array_map(static fn(array $row): array => [
             'id' => (int)$row['id'], 'type' => $row['type'], 'text' => $row['text'], 'read' => $row['read_at'] !== null, 'when' => format_datetime($row['created_at']),
-            'actor' => $row['actor_name'] ?? '', 'initials' => initials($row['type'] === 'due' ? 'Échéance' : ($row['actor_name'] ?? 'Atlas')),
-            'url' => $row['task_id'] && $row['project_id'] ? route_url('', ['project' => (int)$row['project_id']], 'card-' . (int)$row['task_id']) : '',
+            'actor' => $row['actor_name'] ?? '', 'initials' => initials($row['type'] === 'due' ? 'Échéance' : ($row['actor_name'] ?? 'Atlas')), 'photo' => avatar_url($row['actor_avatar']),
+            'url' => $row['type'] === 'update' ? route_url('admin', ['section' => 'updates']) : ($row['task_id'] && $row['project_id'] ? route_url('', ['project' => (int)$row['project_id']], 'card-' . (int)$row['task_id']) : ''),
         ], $stmt->fetchAll()),
     ];
 }

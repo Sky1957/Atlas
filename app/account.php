@@ -144,7 +144,6 @@ if (ATLAS_ROUTE === '/login') {
 // Mon profil
 $user = require_login();
 $currentTheme = current_theme();
-$initials = initials($user['name']);
 $customTheme = (string)($user['custom_theme'] ?? '');
 $currentThemeName = THEMES[$currentTheme]['name'] ?? 'Mon thème';
 $ownColors = explode('-', $customTheme !== '' ? $customTheme : theme_colors($currentTheme));
@@ -158,8 +157,12 @@ layout_start('Mon profil', $user, 'profile');
 
 <section class="profile-banner">
     <div class="profile-banner-main">
-        <div class="profile-large-avatar"><?= e($initials) ?></div>
-        <div class="profile-identity"><span class="eyebrow">Identité active</span><h2><?= e($user['name']) ?></h2><p><?= e($user['email']) ?></p><div class="profile-identity-meta"><span class="status-badge priority-low"><?= e(ucfirst($user['role'])) ?></span><span><i class="profile-status-dot"></i>Compte actif</span></div></div>
+        <div class="profile-large-avatar"><?= avatar_face($user['name'], $user['avatar']) ?></div>
+        <div class="profile-identity"><span class="eyebrow">Identité active</span><h2><?= e($user['name']) ?></h2><p><?= e($user['email']) ?></p><div class="profile-identity-meta"><span class="status-badge priority-low"><?= e(ucfirst($user['role'])) ?></span><span><i class="profile-status-dot"></i>Compte actif</span></div>
+            <div class="profile-photo-actions">
+                <form method="post" enctype="multipart/form-data" action="<?= e(route_url('action')) ?>" data-avatar-form><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="save_avatar"><input type="file" name="avatar" accept="image/png,image/jpeg,image/gif,image/webp" hidden><button class="button secondary" type="button" data-avatar-pick><?= icon('image') ?> <?= $user['avatar'] ? 'Changer la photo' : 'Ajouter une photo' ?></button></form>
+                <?php if ($user['avatar']): ?><form method="post" action="<?= e(route_url('action')) ?>"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="remove_avatar"><button class="button secondary" type="submit">Retirer</button></form><?php endif; ?>
+            </div></div>
     </div>
     <div class="profile-banner-side"><span class="profile-banner-label">Thème actuel</span><strong><?= e($currentThemeName) ?></strong><a href="#mon-theme">Personnaliser <?= icon('next') ?></a></div>
 </section>
@@ -234,7 +237,7 @@ $secureForm = static fn(string $action): string => '<form method="post" class="p
             <h3>Créer mon thème</h3><p>Choisissez cinq couleurs : toute la page change pendant que vous réglez. Atlas adapte les textes pour qu’ils restent lisibles. Si le fond est clair et les cartes sombres, ou l’inverse, le fond se rapproche des cartes.</p>
             <input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="save_theme">
             <label class="theme-start">Partir d’un thème<select data-theme-start><option value="">Choisir…</option><?php foreach (THEMES as $option): ?><option value="<?= e($option['colors']) ?>"><?= e($option['name']) ?></option><?php endforeach; ?></select></label>
-            <div class="theme-parts"><?php foreach (array_keys(THEME_PARTS) as $index => $part): ?><label class="theme-part"><input type="color" name="color_<?= e($part) ?>" value="#<?= e($ownColors[$index]) ?>"><span><b><?= e(THEME_PARTS[$part]) ?></b><code>#<?= e($ownColors[$index]) ?></code></span></label><?php endforeach; ?></div>
+            <div class="theme-parts"><?php foreach (array_keys(THEME_PARTS) as $index => $part): ?><label class="theme-part"><input type="color" data-live-color name="color_<?= e($part) ?>" value="#<?= e($ownColors[$index]) ?>"><span><b><?= e(THEME_PARTS[$part]) ?></b><code>#<?= e($ownColors[$index]) ?></code></span></label><?php endforeach; ?></div>
             <div class="theme-own-actions"><button class="button primary" type="submit">Enregistrer et utiliser</button><button class="button secondary" type="button" data-theme-cancel>Annuler</button></div>
     </form>
 </section>
@@ -246,6 +249,6 @@ $activity = array_values(array_filter($activityStmt->fetchAll(), static fn(array
 <section class="panel profile-activity" id="activite">
     <div class="profile-card-heading"><div class="profile-card-icon"><?= icon('activity') ?></div><div><span class="eyebrow">Historique</span><h2>Activité</h2><p>Vos 30 dernières actions sur les cartes.</p></div></div>
     <?php if (!$activity): ?><p class="muted-block">Aucune activité pour l’instant.</p><?php endif; ?>
-    <ul class="activity-list"><?php foreach ($activity as $row): ?><li><span class="avatar avatar-sm"><?= e(initials($user['name'])) ?></span><div><p><b><?= e($user['name']) ?></b> <?= $row['kind'] === 'comment' ? 'a commenté' : e($row['text']) ?> sur <a href="<?= e(route_url('', ['project' => (int)$row['project_id']], 'card-' . (int)$row['task_id'])) ?>"><?= e($row['title']) ?></a></p><?php if ($row['kind'] === 'comment'): ?><blockquote><?= e(text_substr($row['text'], 0, 240)) ?></blockquote><?php endif; ?><small><?= e(format_datetime($row['created_at'])) ?></small></div></li><?php endforeach; ?></ul>
+    <ul class="activity-list"><?php foreach ($activity as $row): ?><li><span class="avatar avatar-sm"><?= avatar_face($user['name'], $user['avatar']) ?></span><div><p><b><?= e($user['name']) ?></b> <?= $row['kind'] === 'comment' ? 'a commenté' : e($row['text']) ?> sur <a href="<?= e(route_url('', ['project' => (int)$row['project_id']], 'card-' . (int)$row['task_id'])) ?>"><?= e($row['title']) ?></a></p><?php if ($row['kind'] === 'comment'): ?><blockquote><?= e(text_substr($row['text'], 0, 240)) ?></blockquote><?php endif; ?><small><?= e(format_datetime($row['created_at'])) ?></small></div></li><?php endforeach; ?></ul>
 </section>
 <?php layout_end(); ?>
