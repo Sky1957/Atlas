@@ -753,6 +753,7 @@
   /* ---------- Automatisations (règles et boutons de carte) ---------- */
   const autoModal = document.getElementById('automationModal');
   const triggers = boardData.automation_triggers || {};
+  const triggerTargets = boardData.automation_targets || {};
   const actionTypes = boardData.automation_actions || {};
   const listName = (id) => (boardData.lists.find((list) => list.id === Number(id)) || {}).name || '?';
   const labelText = (label) => label.name || labelColors[label.color] || label.color;
@@ -766,16 +767,31 @@
     if (action.button_id) text += ` « ${(boardData.automations.find((a) => a.id === action.button_id) || {}).name || '?'} »`;
     return text;
   };
+  const memberName = (id) => (boardData.members.find((m) => m.id === Number(id)) || {}).name || 'une personne partie du tableau';
+  const cardButtons = () => boardData.automations.filter((a) => a.kind === 'card_button');
+  // Ce qu’une règle peut préciser selon son déclencheur : [choix par défaut, liste des choix].
+  const targetChoices = {
+    list: () => ['n’importe quelle liste', boardData.lists.map((l) => [l.id, l.name])],
+    label: () => ['n’importe quelle étiquette', boardData.labels.map((l) => [l.id, labelText(l)])],
+    member: () => ['n’importe quel membre', boardData.members.map((m) => [m.id, m.name])],
+    button: () => ['n’importe quel bouton', cardButtons().map((b) => [b.id, `⚡ ${b.name}`])],
+  };
   const ruleText = (rule) => {
     let text = triggers[rule.trigger_type] || '';
-    if (rule.trigger_type === 'card_created') text = rule.trigger_list_id ? `Quand une carte est ajoutée à « ${listName(rule.trigger_list_id)} »` : 'Quand une carte est ajoutée au tableau';
-    if (rule.trigger_type === 'card_moved') text = rule.trigger_list_id ? `Quand une carte est déplacée dans « ${listName(rule.trigger_list_id)} »` : 'Quand une carte est déplacée dans une autre liste';
-    return text;
+    const id = rule.trigger_list_id;
+    const kind = id ? triggerTargets[rule.trigger_type] : '';
+    if (kind === 'list') text += ` dans « ${listName(id)} »`;
+    if (kind === 'label') text = text.replace('une étiquette', () => { const label = labelById(id); return `l’étiquette « ${label ? labelText(label) : '?'} »`; });
+    if (kind === 'member') text = text.replace('un membre', () => memberName(id));
+    if (kind === 'button') text = text.replace('un bouton', () => `le bouton « ${(cardButtons().find((b) => b.id === id) || {}).name || '?'} »`);
+    return `Quand ${rule.trigger_user_id ? memberName(rule.trigger_user_id) : 'quelqu’un'} ${text}`;
   };
   let autoTab = 'rule';
   let autoEditing = null;
   const autoSave = (fields) => api({ project_id: projectId, ...fields }).then((data) => { boardData.automations = data.automations; renderAutomations(); return data; });
   const options = (items, selected) => items.map(([value, text]) => el('option', { value: String(value), text, selected: String(value) === String(selected) }));
+  // Un choix supprimé depuis reste affiché : sinon la règle s’élargirait sans prévenir à « n’importe qui ».
+  const choiceOptions = (anyLabel, items, selected) => options([[0, anyLabel], ...items, ...(!selected || items.some(([id]) => id === selected) ? [] : [[selected, '(n’existe plus)']])], selected || 0);
   const actionRow = (action, onRemove) => {
     const type = el('select', { 'aria-label': 'Action' }, options(Object.entries(actionTypes), action.type));
     const params = el('span', { class: 'auto-params' });
@@ -788,7 +804,7 @@
       if (action.type === 'due_in') fields.push(el('input', { type: 'number', min: '0', max: '365', value: String(action.days ?? 3), 'data-param': 'days', 'aria-label': 'Nombre de jours' }), el('span', { text: 'jours' }));
       if (['add_checklist', 'comment'].includes(action.type)) fields.push(el('input', { value: action.text || '', maxlength: action.type === 'comment' ? '1000' : '160', placeholder: action.type === 'comment' ? 'Texte du commentaire' : 'Titre de la checklist', 'data-param': 'text', 'aria-label': 'Texte' }));
       if (['add_button', 'remove_button'].includes(action.type)) {
-        const buttons = boardData.automations.filter((a) => a.kind === 'card_button');
+        const buttons = cardButtons();
         fields.push(buttons.length
           ? el('select', { 'data-param': 'button_id', 'aria-label': 'Bouton' }, options(buttons.map((b) => [b.id, `⚡ ${b.name}`]), action.button_id))
           : el('span', { class: 'auto-hint', text: 'Créez d’abord un bouton dans l’onglet « Boutons de carte ».' }));
@@ -819,7 +835,7 @@
     return row;
   };
   const openAutoEditor = (automation) => {
-    autoEditing = automation || { kind: autoTab, name: '', trigger_type: 'card_moved', trigger_list_id: 0, actions: [{ type: autoTab === 'rule' ? 'add_label' : 'move_list' }] };
+    autoEditing = automation || { kind: autoTab, name: '', trigger_type: 'button_pressed', trigger_list_id: 0, trigger_user_id: 0, actions: [{ type: autoTab === 'rule' ? 'add_label' : 'move_list' }] };
     renderAutomations();
   };
   const renderAutoEditor = () => {
@@ -828,9 +844,14 @@
     const isRule = autoEditing.kind === 'rule';
     const name = el('input', { value: autoEditing.name || '', maxlength: '100', placeholder: isRule ? 'Nom (facultatif)' : 'Nom du bouton, ex. « Prêt pour revue »' });
     const trigger = el('select', { 'aria-label': 'Déclencheur' }, options(Object.entries(triggers), autoEditing.trigger_type));
-    const triggerList = el('select', { 'aria-label': 'Liste du déclencheur' }, options([[0, 'n’importe quelle liste'], ...boardData.lists.map((l) => [l.id, l.name])], autoEditing.trigger_list_id));
-    const listWrap = el('label', { class: 'auto-inline' }, 'dans', triggerList);
-    const syncTrigger = () => { listWrap.hidden = !['card_created', 'card_moved'].includes(trigger.value); };
+    const person = el('select', { 'aria-label': 'Personne' }, choiceOptions('n’importe qui', boardData.members.map((m) => [m.id, m.name]), autoEditing.trigger_user_id));
+    const target = el('select', { 'aria-label': 'Précision' });
+    const syncTrigger = () => {
+      const kind = triggerTargets[trigger.value];
+      target.hidden = !kind;
+      const [anyLabel, items] = kind ? targetChoices[kind]() : ['', []];
+      target.replaceChildren(...choiceOptions(anyLabel, items, trigger.value === autoEditing.trigger_type ? autoEditing.trigger_list_id : 0));
+    };
     trigger.addEventListener('change', syncTrigger); syncTrigger();
     const onlyAdded = el('input', { type: 'checkbox', checked: !!autoEditing.only_added });
     const membersOnly = el('input', { type: 'checkbox', checked: !!autoEditing.members_only });
@@ -847,7 +868,7 @@
       event.preventDefault();
       const actions = $$('.auto-action-row', actionsBox).map((row) => row.read());
       try {
-        await autoSave({ action: 'save_automation', automation_id: autoEditing.id || 0, kind: autoEditing.kind, name: name.value.trim(), trigger_type: trigger.value, trigger_list_id: triggerList.value, only_added: onlyAdded.checked ? 1 : 0, members_only: membersOnly.checked ? 1 : 0, actions: JSON.stringify(actions) });
+        await autoSave({ action: 'save_automation', automation_id: autoEditing.id || 0, kind: autoEditing.kind, name: name.value.trim(), trigger_type: trigger.value, trigger_list_id: target.value, trigger_user_id: person.value, only_added: onlyAdded.checked ? 1 : 0, members_only: membersOnly.checked ? 1 : 0, actions: JSON.stringify(actions) });
         autoEditing = null; renderAutomations(); toast2('Automatisation enregistrée.');
       } catch (error) { toast(error.message); }
     } },
@@ -855,8 +876,8 @@
       el('label', {}, isRule ? 'Nom' : 'Nom du bouton', name),
       isRule ? null : el('label', { class: 'auto-check' }, onlyAdded, 'Afficher seulement sur les cartes où une règle l’ajoute'),
       isRule ? null : el('label', { class: 'auto-check' }, membersOnly, 'Réservé aux membres de la carte (les autres le voient grisé)'),
-      isRule ? el('div', { class: 'auto-block' }, el('span', { class: 'field-title', text: 'Déclencheur' }), el('div', { class: 'auto-trigger' }, trigger, listWrap)) : null,
-      el('div', { class: 'auto-block' }, el('span', { class: 'field-title', text: 'Actions (exécutées dans l’ordre)' }), actionsBox,
+      isRule ? el('div', { class: 'auto-block' }, el('span', { class: 'field-title', text: 'Déclencheur' }), el('div', { class: 'auto-trigger' }, el('span', { text: 'Quand' }), person, trigger, target)) : null,
+      el('div', { class: 'auto-block' }, el('span', { class: 'field-title', text: 'Actions (exécutées dans l’ordre)' }), isRule ? null : el('span', { class: 'auto-hint', text: 'Facultatif : un bouton sans action peut lancer des règles différentes selon la personne qui appuie.' }), actionsBox,
         el('button', { type: 'button', class: 'button secondary', text: '＋ Ajouter une action', onclick: () => actionsBox.appendChild(actionRow({ type: 'add_label' })) })),
       el('div', { class: 'modal-actions' }, el('button', { type: 'button', class: 'button secondary', text: 'Annuler', onclick: () => { autoEditing = null; renderAutomations(); } }), el('button', { type: 'submit', class: 'button primary', text: 'Enregistrer' }))));
   };
@@ -865,17 +886,17 @@
     if (!autoModal) return;
     $$('[data-auto-tab]', autoModal).forEach((tab) => { tab.classList.toggle('is-active', tab.dataset.autoTab === autoTab); tab.setAttribute('aria-selected', String(tab.dataset.autoTab === autoTab)); });
     $('[data-auto-intro]', autoModal).textContent = autoTab === 'rule'
-      ? 'Une règle agit toute seule quand quelque chose se passe sur une carte. Exemple : quand une carte arrive dans « Terminé », la marquer comme terminée.'
+      ? 'Une règle agit toute seule quand quelque chose se passe sur une carte. Vous pouvez la réserver à une personne. Exemple : quand Léa appuie sur le bouton « Je prends », ajouter l’étiquette « Léa ».'
       : 'Un bouton de carte apparaît dans chaque fiche de carte et lance plusieurs actions en un clic.';
     const items = boardData.automations.filter((item) => item.kind === autoTab);
     $('[data-auto-list]', autoModal).replaceChildren(...(items.length ? items.map((item) => el('div', { class: `auto-item${item.enabled ? '' : ' is-disabled'}` },
-      el('div', { class: 'auto-item-text' }, el('b', { text: item.kind === 'rule' ? (item.name === triggers[item.trigger_type] ? ruleText(item) : item.name) : `⚡ ${item.name}${item.only_added ? ' (seulement sur les cartes où une règle l’ajoute)' : ''}${item.members_only ? ' 🔒 membres de la carte' : ''}` }),
-        item.kind === 'rule' && item.name !== triggers[item.trigger_type] ? el('span', { class: 'auto-when', text: ruleText(item) }) : null,
-        el('span', { text: item.actions.map(actionText).join(', puis ') })),
+      el('div', { class: 'auto-item-text' }, el('b', { text: item.kind === 'rule' ? item.name || ruleText(item) : `⚡ ${item.name}${item.only_added ? ' (seulement sur les cartes où une règle l’ajoute)' : ''}${item.members_only ? ' 🔒 membres de la carte' : ''}` }),
+        item.kind === 'rule' && item.name ? el('span', { class: 'auto-when', text: ruleText(item) }) : null,
+        el('span', { text: item.actions.map(actionText).join(', puis ') || 'Aucune action propre : lance seulement les règles liées' })),
       el('div', { class: 'auto-item-actions' },
         el('label', { class: 'auto-switch', title: item.enabled ? 'Désactiver' : 'Activer' }, el('input', { type: 'checkbox', checked: item.enabled, onchange: () => autoSave({ action: 'toggle_automation', automation_id: item.id }).catch((e) => toast(e.message)) }), el('span', { class: 'sr-only', text: 'Activée' })),
         el('button', { type: 'button', class: 'mini-button', text: 'Modifier', onclick: () => openAutoEditor(JSON.parse(JSON.stringify(item))) }),
-        el('button', { type: 'button', class: 'mini-button danger-mini', text: 'Supprimer', onclick: () => openConfirmation(`Supprimer « ${item.name} » ?`, () => autoSave({ action: 'delete_automation', automation_id: item.id }).catch((e) => toast(e.message))) }))))
+        el('button', { type: 'button', class: 'mini-button danger-mini', text: 'Supprimer', onclick: () => openConfirmation(`Supprimer « ${item.name || ruleText(item)} » ?`, () => autoSave({ action: 'delete_automation', automation_id: item.id }).catch((e) => toast(e.message))) }))))
       : [el('p', { class: 'muted-block', text: autoTab === 'rule' ? 'Aucune règle pour l’instant.' : 'Aucun bouton pour l’instant.' })]));
     renderAutoEditor();
     if (card) renderCardButtons(card);
@@ -890,7 +911,7 @@
     if (!box) return;
     const buttons = boardData.automations.filter((item) => item.kind === 'card_button' && item.enabled && !(data.hidden_buttons || []).includes(item.id) && (!item.only_added || (data.buttons || []).includes(item.id)));
     box.hidden = !buttons.length || data.archived;
-    box.replaceChildren(el('span', { class: 'field-title', text: 'Boutons' }), el('div', { class: 'cd-chips' }, buttons.map((button) => el('button', { type: 'button', class: 'cd-chip-button cd-auto-button', disabled: button.members_only && !data.me_member, title: button.members_only && !data.me_member ? 'Réservé aux membres de la carte' : button.actions.map(actionText).join(', puis '), text: `${button.members_only ? '🔒' : '⚡'} ${button.name}`, onclick: () => cardAction({ action: 'run_card_button', automation_id: button.id }).then(() => toast2(`« ${button.name} » exécuté.`)).catch(() => {}) }))));
+    box.replaceChildren(el('span', { class: 'field-title', text: 'Boutons' }), el('div', { class: 'cd-chips' }, buttons.map((button) => el('button', { type: 'button', class: 'cd-chip-button cd-auto-button', disabled: button.members_only && !data.me_member, title: button.members_only && !data.me_member ? 'Réservé aux membres de la carte' : button.actions.map(actionText).join(', puis ') || button.name, text: `${button.members_only ? '🔒' : '⚡'} ${button.name}`, onclick: () => cardAction({ action: 'run_card_button', automation_id: button.id }).then(() => toast2(`« ${button.name} » exécuté.`)).catch(() => {}) }))));
   }
 
   /* ---------- Création rapide d'une carte ---------- */

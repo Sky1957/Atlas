@@ -23,7 +23,7 @@ Atlas est une application web de suivi de projet : des tableaux, des listes et d
 - Un tableau blanc sans limite de taille par tableau.
 
 **Automatisation et notifications**
-- Règles du type « quand une carte est déplacée, ajouter une étiquette ».
+- Règles du type « quand Léa appuie sur le bouton Je prends, ajouter l’étiquette Léa », pour une personne précise ou pour tout le monde. Une trentaine d’interactions possibles : boutons, cartes, étiquettes, membres, échéances, checklists, commentaires, pièces jointes.
 - Boutons de carte qui lancent plusieurs actions d’un clic.
 - Cloche de notifications : mentions, affectations, échéances proches.
 - Envoi des tableaux et de l’activité vers un salon Discord.

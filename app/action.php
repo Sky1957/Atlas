@@ -315,19 +315,30 @@ try {
             $name = post_string('name', 100);
             $trigger = $kind === 'rule' ? post_string('trigger_type', 30) : null;
             if ($kind === 'rule' && !isset(AUTOMATION_TRIGGERS[$trigger])) throw new RuntimeException('Déclencheur invalide.');
-            $triggerList = $kind === 'rule' && in_array($trigger, ['card_created', 'card_moved'], true) ? post_int('trigger_list_id') : 0;
-            if ($triggerList > 0 && list_project_id($triggerList) !== $projectId) throw new RuntimeException('Liste invalide.');
+            $memberIds = array_map(static fn(array $member): int => (int)$member['id'], project_members($projectId));
+            $targetKind = $kind === 'rule' ? AUTOMATION_TARGETS[$trigger] ?? null : null;
+            $triggerTarget = $targetKind ? max(0, post_int('trigger_list_id')) : 0;
+            $targetExists = $triggerTarget === 0 || match ($targetKind) {
+                'list' => list_project_id($triggerTarget) === $projectId,
+                'label' => isset(board_labels($projectId)[$triggerTarget]),
+                'member' => in_array($triggerTarget, $memberIds, true),
+                'button' => in_array($triggerTarget, array_column(board_automations($projectId, 'card_button'), 'id'), true),
+            };
+            if (!$targetExists) throw new RuntimeException('La liste, l’étiquette, le membre ou le bouton choisi n’existe plus.');
+            $triggerUser = $kind === 'rule' ? max(0, post_int('trigger_user_id')) : 0;
+            if ($triggerUser > 0 && !in_array($triggerUser, $memberIds, true)) throw new RuntimeException('La personne choisie ne fait pas partie du tableau.');
             $decoded = json_decode(post_string('actions', 20000), true);
             $actions = sanitize_automation_actions(is_array($decoded) ? $decoded : [], $projectId, $kind);
-            if (!$actions) throw new RuntimeException('Ajoutez au moins une action.');
-            if ($name === '') $name = $kind === 'rule' ? AUTOMATION_TRIGGERS[$trigger] : 'Bouton';
+            // Un bouton sans action sert à déclencher des règles, par exemple une par personne.
+            if (!$actions && ($kind === 'rule' || $decoded)) throw new RuntimeException('Ajoutez au moins une action.');
+            if ($name === '' && $kind === 'card_button') $name = 'Bouton';
             $onlyAdded = $kind === 'card_button' && post_int('only_added') === 1 ? 1 : 0;
             $membersOnly = $kind === 'card_button' && post_int('members_only') === 1 ? 1 : 0;
             $automationId = post_int('automation_id');
             if ($automationId > 0) {
-                $pdo->prepare('UPDATE automations SET name = ?, trigger_type = ?, trigger_list_id = ?, actions = ?, only_added = ?, members_only = ? WHERE id = ? AND project_id = ?')->execute([$name, $trigger, $triggerList, json_encode($actions, JSON_UNESCAPED_UNICODE), $onlyAdded, $membersOnly, $automationId, $projectId]);
+                $pdo->prepare('UPDATE automations SET name = ?, trigger_type = ?, trigger_list_id = ?, trigger_user_id = ?, actions = ?, only_added = ?, members_only = ? WHERE id = ? AND project_id = ?')->execute([$name, $trigger, $triggerTarget, $triggerUser, json_encode($actions, JSON_UNESCAPED_UNICODE), $onlyAdded, $membersOnly, $automationId, $projectId]);
             } else {
-                $pdo->prepare('INSERT INTO automations (project_id, kind, name, trigger_type, trigger_list_id, actions, only_added, members_only, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute([$projectId, $kind, $name, $trigger, $triggerList, json_encode($actions, JSON_UNESCAPED_UNICODE), $onlyAdded, $membersOnly, $user['id']]);
+                $pdo->prepare('INSERT INTO automations (project_id, kind, name, trigger_type, trigger_list_id, trigger_user_id, actions, only_added, members_only, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute([$projectId, $kind, $name, $trigger, $triggerTarget, $triggerUser, json_encode($actions, JSON_UNESCAPED_UNICODE), $onlyAdded, $membersOnly, $user['id']]);
             }
             audit('automation', 'project', $projectId);
             json_response(['ok' => true, 'automations' => board_automations($projectId)]);
@@ -353,13 +364,15 @@ try {
             $removed = $state->fetchColumn();
             if ($removed === false ? $button['only_added'] : (int)$removed === 1) throw new RuntimeException('Ce bouton n’est pas sur cette carte.');
             card_event($taskId, 'a utilisé le bouton « ' . $button['name'] . ' »');
-            foreach (run_automation_actions($taskId, $button['actions'], $user, 'bouton « ' . $button['name'] . ' »') as [$next, $nextList]) fire_automations($taskId, $next, $nextList, $user, 1);
+            foreach (run_automation_actions($taskId, $button['actions'], $user, 'bouton « ' . $button['name'] . ' »') as [$next, $nextTarget]) fire_automations($taskId, $next, $nextTarget, $user, 1);
+            fire_automations($taskId, 'button_pressed', $button['id'], $user);
             card_response($taskId, $user);
         case 'get_card':
             card_response(require_task($user), $user);
         case 'update_card':
             $taskId = require_task($user);
             $projectId = (int)task_project_id($taskId);
+            $before = task_row($taskId);
             $fields = [];
             if (isset($_POST['title'])) { $title = post_string('title', 160); if ($title === '') throw new RuntimeException('Le titre est obligatoire.'); $fields['title'] = $title; }
             if (isset($_POST['description'])) $fields['description'] = post_string('description', 5000);
@@ -384,8 +397,13 @@ try {
                     fire_automations($taskId, 'card_moved', $listId, $user);
                 }
             }
-            if (!empty($fields['completed'])) fire_automations($taskId, 'card_completed', 0, $user);
-            if (!empty($fields['due_done'])) fire_automations($taskId, 'due_done', 0, $user);
+            $changed = static fn(string $field): bool => array_key_exists($field, $fields) && (string)$fields[$field] !== (string)$before[$field];
+            if ($changed('title')) fire_automations($taskId, 'card_renamed', 0, $user);
+            if ($changed('description')) fire_automations($taskId, 'description_changed', 0, $user);
+            if ($changed('cover') || (!empty($fields['cover']) && $before['cover_attachment_id'])) fire_automations($taskId, 'cover_changed', 0, $user);
+            if ($changed('due_date')) fire_automations($taskId, $fields['due_date'] === null ? 'due_removed' : 'due_set', 0, $user);
+            if ($changed('completed')) fire_automations($taskId, $fields['completed'] ? 'card_completed' : 'card_uncompleted', 0, $user);
+            if (isset($_POST['due_done']) && $changed('due_done')) fire_automations($taskId, $fields['due_done'] ? 'due_done' : 'due_undone', 0, $user);
             audit('update', 'task', $taskId);
             card_response($taskId, $user);
         case 'upload_attachment':
@@ -408,6 +426,7 @@ try {
             if (isset(UPLOAD_IMAGE_TYPES[$mime])) $pdo->prepare('UPDATE tasks SET cover_attachment_id = ?, cover = NULL WHERE id = ? AND cover_attachment_id IS NULL')->execute([$attachmentId, $taskId]);
             card_event($taskId, 'a joint ' . $filename . ' à cette carte');
             audit('upload', 'attachment', $attachmentId);
+            fire_automations($taskId, 'attachment_added', 0, $user);
             card_response($taskId, $user);
         case 'delete_attachment':
         case 'set_cover_image':
@@ -417,7 +436,9 @@ try {
             $attachment = $row->fetch();
             $taskId = require_task($user);
             if ($action === 'set_cover_image' && $attachmentId === 0) {
-                $pdo->prepare('UPDATE tasks SET cover_attachment_id = NULL WHERE id = ?')->execute([$taskId]);
+                $removed = $pdo->prepare('UPDATE tasks SET cover_attachment_id = NULL WHERE id = ? AND cover_attachment_id IS NOT NULL');
+                $removed->execute([$taskId]);
+                if ($removed->rowCount() > 0) fire_automations($taskId, 'cover_changed', 0, $user);
                 card_response($taskId, $user);
             }
             if (!$attachment || (int)$attachment['task_id'] !== $taskId) throw new RuntimeException('Pièce jointe introuvable.');
@@ -429,6 +450,7 @@ try {
                 $pdo->prepare('DELETE FROM attachments WHERE id = ?')->execute([$attachmentId]);
                 purge_orphan_uploads();
             }
+            fire_automations($taskId, $action === 'set_cover_image' ? 'cover_changed' : 'attachment_deleted', 0, $user);
             card_response($taskId, $user);
         case 'toggle_card_label':
             $taskId = require_task($user);
@@ -438,8 +460,10 @@ try {
             if (!$check->fetchColumn()) throw new RuntimeException('Étiquette introuvable.');
             $exists = $pdo->prepare('SELECT 1 FROM card_labels WHERE task_id = ? AND label_id = ?');
             $exists->execute([$taskId, $labelId]);
-            if ($exists->fetchColumn()) $pdo->prepare('DELETE FROM card_labels WHERE task_id = ? AND label_id = ?')->execute([$taskId, $labelId]);
+            $had = (bool)$exists->fetchColumn();
+            if ($had) $pdo->prepare('DELETE FROM card_labels WHERE task_id = ? AND label_id = ?')->execute([$taskId, $labelId]);
             else $pdo->prepare('INSERT INTO card_labels (task_id, label_id) VALUES (?, ?)')->execute([$taskId, $labelId]);
+            fire_automations($taskId, $had ? 'label_removed' : 'label_added', $labelId, $user);
             card_response($taskId, $user);
         case 'toggle_card_member':
             $taskId = require_task($user);
@@ -450,7 +474,8 @@ try {
             if ($memberName === false) throw new RuntimeException('Ce membre ne fait pas partie du tableau.');
             $exists = $pdo->prepare('SELECT 1 FROM card_members WHERE task_id = ? AND user_id = ?');
             $exists->execute([$taskId, $memberId]);
-            if ($exists->fetchColumn()) {
+            $had = (bool)$exists->fetchColumn();
+            if ($had) {
                 $pdo->prepare('DELETE FROM card_members WHERE task_id = ? AND user_id = ?')->execute([$taskId, $memberId]);
                 card_event($taskId, $memberId === (int)$user['id'] ? 'a quitté cette carte' : 'a retiré ' . $memberName . ' de cette carte');
             } else {
@@ -458,6 +483,7 @@ try {
                 card_event($taskId, $memberId === (int)$user['id'] ? 'a rejoint cette carte' : 'a ajouté ' . $memberName . ' à cette carte');
                 notify($memberId, $taskId, 'member', $user['name'] . ' vous a ajouté à la carte « ' . card_title($taskId) . ' ».');
             }
+            fire_automations($taskId, $had ? 'member_removed' : 'member_added', $memberId, $user);
             card_response($taskId, $user);
         case 'save_label':
             $projectId = post_int('project_id');
@@ -490,6 +516,7 @@ try {
             $pdo->prepare('INSERT INTO checklists (task_id, title, position) VALUES (?, ?, ?)')->execute([$taskId, $title, (int)$position->fetchColumn()]);
             $checklistId = (int)$pdo->lastInsertId();
             card_event($taskId, 'a ajouté la checklist « ' . $title . ' »');
+            fire_automations($taskId, 'checklist_added', 0, $user);
             card_response($taskId, $user, ['checklist_id' => $checklistId]);
         case 'delete_checklist':
             $checklistId = post_int('checklist_id');
@@ -497,6 +524,7 @@ try {
             if (!task_access($taskId, (int)$user['id'])) throw new RuntimeException('Accès refusé.');
             $pdo->prepare('DELETE FROM checklist_items WHERE checklist_id = ?')->execute([$checklistId]);
             $pdo->prepare('DELETE FROM checklists WHERE id = ?')->execute([$checklistId]);
+            fire_automations($taskId, 'checklist_deleted', 0, $user);
             card_response($taskId, $user);
         case 'add_check_item':
             $checklistId = post_int('checklist_id');
@@ -507,6 +535,7 @@ try {
             $position = $pdo->prepare('SELECT COALESCE(MAX(position), -1) + 1 FROM checklist_items WHERE checklist_id = ?');
             $position->execute([$checklistId]);
             $pdo->prepare('INSERT INTO checklist_items (checklist_id, text, position) VALUES (?, ?, ?)')->execute([$checklistId, $text, (int)$position->fetchColumn()]);
+            fire_automations($taskId, 'check_item_added', 0, $user);
             card_response($taskId, $user);
         case 'toggle_check_item':
         case 'delete_check_item':
@@ -517,10 +546,14 @@ try {
             if (!$itemRow || !task_access((int)$itemRow['task_id'], (int)$user['id'])) throw new RuntimeException('Accès refusé.');
             if ($action === 'delete_check_item') {
                 $pdo->prepare('DELETE FROM checklist_items WHERE id = ?')->execute([$itemId]);
+                fire_automations((int)$itemRow['task_id'], 'check_item_deleted', 0, $user);
             } else {
                 $pdo->prepare('UPDATE checklist_items SET done = ? WHERE id = ?')->execute([(int)$itemRow['done'] ? 0 : 1, $itemId]);
-                if (!(int)$itemRow['done']) {
+                if ((int)$itemRow['done']) {
+                    fire_automations((int)$itemRow['task_id'], 'check_item_undone', 0, $user);
+                } else {
                     card_event((int)$itemRow['task_id'], 'a terminé « ' . $itemRow['text'] . ' »');
+                    fire_automations((int)$itemRow['task_id'], 'check_item_done', 0, $user);
                     if (checklists_all_done((int)$itemRow['task_id'])) fire_automations((int)$itemRow['task_id'], 'checklist_done', 0, $user);
                 }
             }
@@ -541,6 +574,7 @@ try {
             foreach ($cardMembers->fetchAll(PDO::FETCH_COLUMN) as $memberId) {
                 if (!in_array((int)$memberId, $mentioned, true)) notify((int)$memberId, $taskId, 'comment', $user['name'] . ' a commenté « ' . $cardTitle . ' » : ' . text_substr($body, 0, 140));
             }
+            fire_automations($taskId, 'comment_added', 0, $user);
             card_response($taskId, $user);
         case 'delete_comment':
             $commentId = post_int('comment_id');
@@ -550,11 +584,13 @@ try {
             if (!$commentRow || !task_access((int)$commentRow['task_id'], (int)$user['id'])) throw new RuntimeException('Accès refusé.');
             if ((int)$commentRow['user_id'] !== (int)$user['id'] && !user_can($user, 'moderate_comments')) throw new RuntimeException('Vous ne pouvez supprimer que vos propres commentaires.');
             $pdo->prepare('DELETE FROM comments WHERE id = ?')->execute([$commentId]);
+            fire_automations((int)$commentRow['task_id'], 'comment_deleted', 0, $user);
             card_response((int)$commentRow['task_id'], $user);
         case 'archive_card':
         case 'restore_card':
             $taskId = require_task($user);
             $restore = $action === 'restore_card';
+            $wasArchived = (int)task_row($taskId)['archived'] === 1;
             $pdo->prepare('UPDATE tasks SET archived = ? WHERE id = ?')->execute([$restore ? 0 : 1, $taskId]);
             if ($restore) {
                 $listId = $pdo->prepare('SELECT t.list_id, l.archived FROM tasks t JOIN lists l ON l.id = t.list_id WHERE t.id = ?');
@@ -564,6 +600,7 @@ try {
             }
             card_event($taskId, $restore ? 'a restauré cette carte' : 'a archivé cette carte');
             audit($restore ? 'restore' : 'archive', 'task', $taskId);
+            if ($wasArchived === $restore) fire_automations($taskId, $restore ? 'card_restored' : 'card_archived', 0, $user);
             if ($isAjax) card_response($taskId, $user);
             flash('success', $restore ? 'Carte restaurée.' : 'Carte archivée.');
             redirect(route_url('', ['project' => (int)task_project_id($taskId)]));
@@ -595,6 +632,7 @@ try {
                 throw $exception;
             }
             card_event($copyId, 'a copié cette carte depuis « ' . $sourceTask['title'] . ' »');
+            fire_automations($copyId, 'card_copied', 0, $user);
             card_response($copyId, $user, ['after_id' => $taskId]);
         case 'archive_list':
         case 'restore_list':

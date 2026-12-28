@@ -98,6 +98,7 @@ $boardData = [
     'lists' => array_map(static fn(array $list): array => ['id' => (int)$list['id'], 'name' => $list['name']], $lists),
     'automations' => board_automations($projectId),
     'automation_triggers' => AUTOMATION_TRIGGERS,
+    'automation_targets' => AUTOMATION_TARGETS,
     'automation_actions' => AUTOMATION_ACTIONS,
 ];
 $availableUsers = [];

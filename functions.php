@@ -754,12 +754,45 @@ function place_task(PDO $pdo, int $taskId, int $listId, int $position): void
 }
 
 /* ---------- Automatisations (règles et boutons de carte) ---------- */
+// Se lit « Quand [une personne] … ». Une nouvelle interaction : l’ajouter ici, puis appeler fire_automations() dans action.php.
 const AUTOMATION_TRIGGERS = [
-    'card_created' => 'Quand une carte est ajoutée',
-    'card_moved' => 'Quand une carte est déplacée',
-    'card_completed' => 'Quand une carte est marquée terminée',
-    'checklist_done' => 'Quand toutes les checklists d’une carte sont terminées',
-    'due_done' => 'Quand l’échéance d’une carte est marquée terminée',
+    'button_pressed' => 'appuie sur un bouton',
+    'card_created' => 'ajoute une carte',
+    'card_moved' => 'déplace une carte',
+    'card_copied' => 'copie une carte',
+    'card_renamed' => 'renomme une carte',
+    'description_changed' => 'modifie la description d’une carte',
+    'cover_changed' => 'change la couverture d’une carte',
+    'card_completed' => 'marque une carte comme terminée',
+    'card_uncompleted' => 'marque une carte comme non terminée',
+    'card_archived' => 'archive une carte',
+    'card_restored' => 'restaure une carte archivée',
+    'label_added' => 'ajoute une étiquette',
+    'label_removed' => 'retire une étiquette',
+    'member_added' => 'ajoute un membre à une carte',
+    'member_removed' => 'retire un membre d’une carte',
+    'due_set' => 'fixe ou change une échéance',
+    'due_removed' => 'retire une échéance',
+    'due_done' => 'marque une échéance comme terminée',
+    'due_undone' => 'marque une échéance comme non terminée',
+    'checklist_added' => 'ajoute une checklist',
+    'checklist_deleted' => 'supprime une checklist',
+    'check_item_added' => 'ajoute un élément à une checklist',
+    'check_item_done' => 'coche un élément de checklist',
+    'check_item_undone' => 'décoche un élément de checklist',
+    'check_item_deleted' => 'supprime un élément de checklist',
+    'checklist_done' => 'termine toutes les checklists d’une carte',
+    'comment_added' => 'publie un commentaire',
+    'comment_deleted' => 'supprime un commentaire',
+    'attachment_added' => 'ajoute une pièce jointe',
+    'attachment_deleted' => 'supprime une pièce jointe',
+];
+// Ce que la règle peut préciser ; l’identifiant choisi est dans automations.trigger_list_id (0 = n’importe lequel).
+const AUTOMATION_TARGETS = [
+    'card_created' => 'list', 'card_moved' => 'list',
+    'label_added' => 'label', 'label_removed' => 'label',
+    'member_added' => 'member', 'member_removed' => 'member',
+    'button_pressed' => 'button',
 ];
 const AUTOMATION_ACTIONS = [
     'move_list' => 'Déplacer la carte vers la liste',
@@ -789,6 +822,7 @@ function board_automations(int $projectId, ?string $kind = null): array
     return array_map(static function (array $row): array {
         $row['id'] = (int)$row['id'];
         $row['trigger_list_id'] = (int)$row['trigger_list_id'];
+        $row['trigger_user_id'] = (int)$row['trigger_user_id'];
         $row['enabled'] = (int)$row['enabled'] === 1;
         $row['only_added'] = (int)($row['only_added'] ?? 0) === 1;
         $row['members_only'] = (int)($row['members_only'] ?? 0) === 1;
@@ -836,15 +870,15 @@ function automation_summary(array $automation, array $listNames, array $labelsBy
 }
 
 // Exécute des actions sur une carte. Renvoie les déclencheurs provoqués (ex. un déplacement).
-function run_automation_actions(int $taskId, array $actions, array $user, string $origin): array
+function run_automation_actions(int $taskId, array $actions, array $user, string $origin, bool $evenArchived = false): array
 {
     $pdo = db();
     $fired = [];
     foreach ($actions as $action) {
-        $state = $pdo->prepare('SELECT list_id, archived, completed FROM tasks WHERE id = ?');
+        $state = $pdo->prepare('SELECT list_id, archived, completed, due_date, due_done FROM tasks WHERE id = ?');
         $state->execute([$taskId]);
         $task = $state->fetch();
-        if (!$task || (int)$task['archived'] === 1) break;
+        if (!$task || ((int)$task['archived'] === 1 && !$evenArchived)) break;
         switch ($action['type']) {
             case 'move_list':
                 if ((int)$task['list_id'] !== (int)$action['list_id'] && list_project_id((int)$action['list_id']) === task_project_id($taskId)) {
@@ -861,54 +895,72 @@ function run_automation_actions(int $taskId, array $actions, array $user, string
                 $pdo->commit();
                 break;
             case 'add_label':
-                $pdo->prepare('DELETE FROM card_labels WHERE task_id = ? AND label_id = ?')->execute([$taskId, $action['label_id']]);
-                $pdo->prepare('INSERT INTO card_labels (task_id, label_id) VALUES (?, ?)')->execute([$taskId, $action['label_id']]);
+                $exists = $pdo->prepare('SELECT 1 FROM card_labels WHERE task_id = ? AND label_id = ?');
+                $exists->execute([$taskId, $action['label_id']]);
+                if (!$exists->fetchColumn()) {
+                    $pdo->prepare('INSERT INTO card_labels (task_id, label_id) VALUES (?, ?)')->execute([$taskId, $action['label_id']]);
+                    $fired[] = ['label_added', (int)$action['label_id']];
+                }
                 break;
             case 'remove_label':
-                $pdo->prepare('DELETE FROM card_labels WHERE task_id = ? AND label_id = ?')->execute([$taskId, $action['label_id']]);
+                $removed = $pdo->prepare('DELETE FROM card_labels WHERE task_id = ? AND label_id = ?');
+                $removed->execute([$taskId, $action['label_id']]);
+                if ($removed->rowCount() > 0) $fired[] = ['label_removed', (int)$action['label_id']];
                 break;
             case 'add_member':
             case 'join':
                 $memberId = $action['type'] === 'join' ? (int)$user['id'] : (int)$action['user_id'];
-                if (!project_access((int)task_project_id($taskId), $memberId)) break;
+                if (!in_array($memberId, array_map(static fn(array $m): int => (int)$m['id'], project_members((int)task_project_id($taskId))), true)) break;
                 $exists = $pdo->prepare('SELECT 1 FROM card_members WHERE task_id = ? AND user_id = ?');
                 $exists->execute([$taskId, $memberId]);
                 if (!$exists->fetchColumn()) {
                     $pdo->prepare('INSERT INTO card_members (task_id, user_id) VALUES (?, ?)')->execute([$taskId, $memberId]);
                     notify($memberId, $taskId, 'member', $user['name'] . ' vous a ajouté à la carte « ' . card_title($taskId) . ' » (automatisation).');
+                    $fired[] = ['member_added', $memberId];
                 }
                 break;
             case 'remove_member':
-                $pdo->prepare('DELETE FROM card_members WHERE task_id = ? AND user_id = ?')->execute([$taskId, $action['user_id']]);
+                $removed = $pdo->prepare('DELETE FROM card_members WHERE task_id = ? AND user_id = ?');
+                $removed->execute([$taskId, $action['user_id']]);
+                if ($removed->rowCount() > 0) $fired[] = ['member_removed', (int)$action['user_id']];
                 break;
             case 'complete':
             case 'uncomplete':
                 $value = $action['type'] === 'complete' ? 1 : 0;
                 if ((int)$task['completed'] !== $value) {
                     $pdo->prepare('UPDATE tasks SET completed = ? WHERE id = ?')->execute([$value, $taskId]);
-                    if ($value) $fired[] = ['card_completed', 0];
+                    $fired[] = [$value ? 'card_completed' : 'card_uncompleted', 0];
                 }
                 break;
             case 'due_in':
-                $pdo->prepare('UPDATE tasks SET due_date = ?, due_done = 0 WHERE id = ?')->execute([date('Y-m-d', strtotime('+' . (int)$action['days'] . ' days')), $taskId]);
+                $due = date('Y-m-d', strtotime('+' . (int)$action['days'] . ' days'));
+                $pdo->prepare('UPDATE tasks SET due_date = ?, due_done = 0 WHERE id = ?')->execute([$due, $taskId]);
+                if ($due !== $task['due_date']) $fired[] = ['due_set', 0];
                 break;
             case 'due_done':
-                $pdo->prepare('UPDATE tasks SET due_done = 1 WHERE id = ? AND due_date IS NOT NULL')->execute([$taskId]);
+                if ($task['due_date'] === null || (int)$task['due_done'] === 1) break;
+                $pdo->prepare('UPDATE tasks SET due_done = 1 WHERE id = ?')->execute([$taskId]);
+                $fired[] = ['due_done', 0];
                 break;
             case 'due_remove':
                 $pdo->prepare('UPDATE tasks SET due_date = NULL, due_done = 0 WHERE id = ?')->execute([$taskId]);
+                if ($task['due_date'] !== null) $fired[] = ['due_removed', 0];
                 break;
             case 'add_checklist':
                 $position = $pdo->prepare('SELECT COALESCE(MAX(position), -1) + 1 FROM checklists WHERE task_id = ?');
                 $position->execute([$taskId]);
                 $pdo->prepare('INSERT INTO checklists (task_id, title, position) VALUES (?, ?, ?)')->execute([$taskId, $action['text'], (int)$position->fetchColumn()]);
+                $fired[] = ['checklist_added', 0];
                 break;
             case 'comment':
                 $pdo->prepare('INSERT INTO comments (task_id, user_id, body) VALUES (?, ?, ?)')->execute([$taskId, $user['id'], $action['text']]);
+                $fired[] = ['comment_added', 0];
                 break;
             case 'archive':
+                if ((int)$task['archived'] === 1) break;
                 $pdo->prepare('UPDATE tasks SET archived = 1 WHERE id = ?')->execute([$taskId]);
                 card_event($taskId, 'a archivé cette carte (' . $origin . ')');
+                $fired[] = ['card_archived', 0];
                 break 2;
             case 'add_button':
             case 'remove_button':
@@ -928,19 +980,27 @@ function list_name_of(int $listId): string
     return (string)$stmt->fetchColumn();
 }
 
-// Lance les règles actives correspondant à un événement. $depth évite les boucles entre règles.
-function fire_automations(int $taskId, string $trigger, int $listId, array $user, int $depth = 0): bool
+// Lance les règles actives correspondant à ce que $user vient de faire. $targetId : liste, étiquette, membre ou bouton concerné (AUTOMATION_TARGETS).
+// Une règle agit au plus une fois par carte et par requête : pas de boucle entre règles (ex. un commentaire qui en publie un autre).
+function fire_automations(int $taskId, string $trigger, int $targetId, array $user, int $depth = 0): bool
 {
+    static $done = [];
     if ($depth > 3) return false;
     try {
         $projectId = (int)task_project_id($taskId);
         $ran = false;
         foreach (board_automations($projectId, 'rule') as $rule) {
             if (!$rule['enabled'] || $rule['trigger_type'] !== $trigger) continue;
-            if ($rule['trigger_list_id'] > 0 && $rule['trigger_list_id'] !== $listId) continue;
+            if ($rule['trigger_list_id'] > 0 && $rule['trigger_list_id'] !== $targetId) continue;
+            if ($rule['trigger_user_id'] > 0 && $rule['trigger_user_id'] !== (int)$user['id']) continue;
+            if (isset($done[$taskId][$rule['id']])) continue;
+            $done[$taskId][$rule['id']] = true;
             $ran = true;
-            foreach (run_automation_actions($taskId, $rule['actions'], $user, 'règle « ' . $rule['name'] . ' »') as [$next, $nextList]) {
-                fire_automations($taskId, $next, $nextList, $user, $depth + 1);
+            $origin = $rule['name'] !== '' ? 'règle « ' . $rule['name'] . ' »' : 'automatisation';
+            // La carte vient peut-être d’être archivée par l’interaction elle-même.
+            $evenArchived = in_array($trigger, ['card_archived', 'button_pressed'], true);
+            foreach (run_automation_actions($taskId, $rule['actions'], $user, $origin, $evenArchived) as [$next, $nextTarget]) {
+                fire_automations($taskId, $next, $nextTarget, $user, $depth + 1);
             }
         }
         return $ran;

@@ -750,7 +750,7 @@ kbd { display: inline-block; padding: 0 6px; border: 1px solid var(--border); bo
 .auto-editor { display: flex; flex-direction: column; gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .auto-block { display: flex; flex-direction: column; gap: 8px; }
 .auto-trigger { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.auto-trigger > select { flex: 1 1 260px; width: auto; }
+.auto-trigger > select { flex: 1 1 200px; width: auto; min-width: 0; max-width: 100%; }
 .auto-inline { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; font-weight: 400; color: var(--text); }
 .auto-inline select { width: auto; }
 .auto-actions { display: flex; flex-direction: column; gap: 6px; }
