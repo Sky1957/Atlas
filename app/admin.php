@@ -249,13 +249,23 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
             <?php if ($update['error'] !== ''): ?><p class="adm-update-note is-warn"><?= e($update['error']) ?></p><?php endif; ?>
             <?php if ($blocker !== ''): ?><p class="adm-update-note is-warn"><?= e($blocker) ?></p><?php endif; ?>
             <?php if ($update['available']): ?>
-                <?php if (trim($release['notes']) !== ''): ?><h3>Nouveautés</h3><div class="adm-update-text"><?= nl2br(e($release['notes'])) ?></div><?php endif; ?>
+                <?php if (trim($release['notes']) !== ''): ?><h3>Nouveautés</h3><div class="adm-update-text"><?= update_notes_html($release['notes']) ?></div><?php endif; ?>
                 <?php if ($blocker === ''): ?>
                 <form method="post" action="<?= $actionUrl ?>" data-confirm="Installer la version <?= e($release['version']) ?> ? Atlas sera sauvegardé avant le remplacement des fichiers."><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="install_update"><button class="button primary" type="submit">Installer la version <?= e($release['version']) ?></button></form>
                 <p class="adm-muted">Vos comptes, tableaux et pièces jointes sont conservés.<?= db_driver() === 'mysql' ? ' La base MySQL n’est pas sauvegardée automatiquement : faites-en une copie avant.' : ' Les anciens fichiers et la base sont copiés dans le dossier privé « backups ».' ?></p>
                 <?php endif; ?>
             <?php endif; ?>
             <?php if ($update['checked_at']): ?><p class="adm-muted">Dernière vérification : <?= e(format_datetime(date('Y-m-d H:i:s', (int)$update['checked_at']))) ?></p><?php endif; ?>
+        </article>
+        <article class="adm-card">
+            <div class="adm-card-head"><div><h2>Historique des versions</h2><p>Les versions publiées et leurs nouveautés.</p></div></div>
+            <?php if (empty($update['history'])): ?><p class="adm-muted">Aucune version à afficher pour l’instant.</p><?php endif; ?>
+            <?php foreach ($update['history'] ?? [] as $item): $installed = $item['version'] === APP_VERSION; $published = strtotime($item['published_at']); ?>
+            <details class="adm-version" <?= $installed ? 'open' : '' ?>>
+                <summary><?= icon('right') ?><h3>Version <?= e($item['version']) ?></h3><?php if ($installed): ?><span class="adm-version-tag">Installée</span><?php elseif (version_compare($item['version'], APP_VERSION, '>')): ?><span class="adm-version-tag is-new">Nouvelle</span><?php endif; ?><?php if ($published): ?><time datetime="<?= date('Y-m-d', $published) ?>"><?= e(format_date(date('Y-m-d', $published)) . date(' Y', $published)) ?></time><?php endif; ?></summary>
+                <div class="adm-update-text"><?= update_notes_html($item['notes']) ?: '<p>Aucune note pour cette version.</p>' ?></div>
+            </details>
+            <?php endforeach; ?>
         </article>
 
     <?php else: ?>

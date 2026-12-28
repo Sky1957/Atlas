@@ -110,7 +110,7 @@ Statistiques, comptes, permissions, sécurité, e-mails, Discord et mises à jou
 - Photo de profil au choix de chaque personne, à recadrer, affichée à la place de ses initiales.
 - Comptes à créer, désactiver ou supprimer, avec transfert de leurs tableaux et cartes.
 - Statistiques, journal d’audit exportable en CSV, entretien de la base.
-- Mises à jour depuis GitHub en un clic.
+- Mises à jour depuis GitHub en un clic, avec l’historique des versions et leurs notes.
 
 ## Installation
 
@@ -294,6 +294,8 @@ L’URL du webhook est un secret : toute personne qui l’a peut écrire dans le
 ### Installer une nouvelle version
 
 Ouvrez `Panel admin > Mises à jour`. Une pastille et une notification dans la cloche signalent les nouvelles versions aux administrateurs, et `Installer` fait le reste. Atlas vérifie la nouvelle version, copie les anciens fichiers et la base SQLite, puis remplace les fichiers. Vos comptes, tableaux et pièces jointes sont conservés.
+
+L’historique, sous la mise à jour, liste les versions publiées avec leur date et leurs notes. La version installée y est signalée. Il sert seulement à lire : pour revenir à une version précédente, voir [Revenir en arrière](#revenir-en-arrière).
 
 - Avec MySQL ou MariaDB, sauvegardez la base vous-même avant.
 - Si Atlas a été installé avec `git clone`, utilisez `git pull`.

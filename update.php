@@ -83,6 +83,65 @@ function update_fetch_release(): array
     ];
 }
 
+// Versions publiées, de la plus récente à la plus ancienne, pour l'historique du panel admin.
+// shortcut: les 100 dernières releases seulement (une page de l'API), à paginer si Atlas en publie davantage.
+function update_fetch_history(): array
+{
+    $releases = json_decode(update_http_get('https://api.github.com/repos/' . ATLAS_REPO . '/releases?per_page=100', 8), true);
+    $history = [];
+    foreach (is_array($releases) ? $releases : [] as $release) {
+        // Des tags ont déjà été publiés avec un V majuscule : l'historique les accepte.
+        if (!empty($release['draft']) || !empty($release['prerelease']) || !preg_match('/^v?(\d+\.\d+\.\d+)$/i', (string)($release['tag_name'] ?? ''), $match)) continue;
+        $history[$match[1]] ??= ['version' => $match[1], 'notes' => text_substr((string)($release['body'] ?? ''), 0, 5000), 'published_at' => (string)($release['published_at'] ?? '')];
+    }
+    uksort($history, static fn(string $a, string $b): int => version_compare($b, $a));
+    return array_values($history);
+}
+
+// Mise en forme d'un texte de release : titres, listes, gras, code et liens https. Tout le reste est échappé.
+function update_notes_html(string $notes): string
+{
+    $inline = static function (string $text): string {
+        $html = '';
+        foreach (preg_split('/`([^`]+)`/', $text, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [] as $index => $part) {
+            $part = e($part);
+            $html .= $index % 2 ? '<code>' . $part . '</code>' : preg_replace(
+                ['/\*\*(.+?)\*\*/', '#\[([^\[\]]+)\]\((https://[^\s()<>]+)\)#'],
+                ['<strong>$1</strong>', '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'],
+                $part
+            );
+        }
+        return $html;
+    };
+    $html = '';
+    $open = '';
+    $switch = static function (string $tag) use (&$html, &$open): void {
+        if ($open === $tag) return;
+        $html .= ($open !== '' ? '</' . $open . '>' : '') . ($tag !== '' ? '<' . $tag . '>' : '');
+        $open = $tag;
+    };
+    foreach (preg_split('/\R/', $notes) ?: [] as $line) {
+        $line = trim($line);
+        // Le titre « # Atlas v1.2.3 » répète le numéro déjà affiché.
+        if (preg_match('/^#+\s*Atlas v?\d+\.\d+\.\d+$/i', $line)) continue;
+        if ($line === '') {
+            if ($open === 'p') $switch('');
+        } elseif (preg_match('/^#{1,6}\s+(.+)$/', $line, $match)) {
+            $switch('');
+            $html .= '<h4>' . $inline($match[1]) . '</h4>';
+        } elseif (preg_match('/^(?:([-*+])|\d+[.)])\s+(.+)$/', $line, $match)) {
+            $switch($match[1] !== '' ? 'ul' : 'ol');
+            $html .= '<li>' . $inline($match[2]) . '</li>';
+        } else {
+            $html .= $open === 'p' ? '<br>' : '';
+            $switch('p');
+            $html .= $inline($line);
+        }
+    }
+    $switch('');
+    return $html;
+}
+
 // Dernier état connu ; interroge GitHub si $force ou si la vérification date de plus de 12 h.
 // $cached : ne lit que le dernier état, sans jamais attendre GitHub.
 function update_state(bool $force = false, bool $cached = false): array
@@ -90,13 +149,19 @@ function update_state(bool $force = false, bool $cached = false): array
     $path = update_private_dir() . DIRECTORY_SEPARATOR . 'update.json';
     $state = is_file($path) ? json_decode((string)@file_get_contents($path), true) : null;
     if (!is_array($state) || ($state['repo'] ?? '') !== ATLAS_REPO) $state = ['repo' => ATLAS_REPO, 'checked_at' => 0, 'release' => null, 'error' => ''];
-    if (!$cached && update_configured() && ($force || time() - (int)$state['checked_at'] > UPDATE_CHECK_SECONDS)) {
+    if (!$cached && update_configured() && ($force || !isset($state['history']) || time() - (int)$state['checked_at'] > UPDATE_CHECK_SECONDS)) {
         $state['error'] = '';
         try {
             $state['release'] = update_fetch_release();
+            try {
+                $state['history'] = update_fetch_history();
+            } catch (RuntimeException) {
+                // L'ancien historique reste affiché : il ne doit pas empêcher une mise à jour.
+            }
         } catch (RuntimeException $exception) {
             $state['error'] = $exception->getMessage();
         }
+        $state['history'] ??= [];
         $state['checked_at'] = time();
         @file_put_contents($path, json_encode($state, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
     }

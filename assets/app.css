@@ -989,7 +989,20 @@ body.is-board .main-content { background-color: color-mix(in srgb, var(--board-c
 .adm-update { display: flex; flex-direction: column; gap: 14px; }
 .adm-update .adm-card-head { margin-bottom: 0; }
 .adm-update-note { padding: 10px 12px; border-radius: 8px; background: var(--surface-2); border-left: 4px solid #e2b203; }
-.adm-update-text { padding: 12px 14px; border-radius: 8px; background: var(--surface-2); overflow-wrap: anywhere; }
+.adm-update-text { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 8px; background: var(--surface-2); overflow-wrap: anywhere; }
+.adm-update-text h4 { margin: 0; font-size: 14px; } .adm-update-text * + h4 { margin-top: 6px; }
+.adm-update-text ul, .adm-update-text ol { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-left: 20px; }
+.adm-update-text ul { list-style: disc; } .adm-update-text ol { list-style: decimal; }
+.adm-version { border-top: 1px solid var(--border); }
+.adm-version summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 4px; cursor: pointer; list-style: none; }
+.adm-version summary::-webkit-details-marker { display: none; }
+.adm-version summary:hover { background: var(--hover); }
+.adm-version summary h3 { font-size: 15px; }
+.adm-version summary time { margin-left: auto; color: var(--text-subtle); font-size: 13px; }
+.adm-version[open] summary .ic { transform: rotate(90deg); }
+.adm-version .adm-update-text { margin-bottom: 14px; }
+.adm-version-tag { padding: 2px 8px; border-radius: 999px; background: var(--fill); color: var(--fill-text); font-size: 12px; font-weight: 600; }
+.adm-version-tag.is-new { background: var(--touch); color: var(--touch-text); }
 
 /* Comptes : rôle, permissions et gestion */
 .adm-row { grid-template-columns: minmax(180px, 2fr) minmax(130px, 1fr) 96px minmax(110px, 1fr) 80px; }
