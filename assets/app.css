@@ -1000,6 +1000,8 @@ body.is-board .main-content { background-color: color-mix(in srgb, var(--board-c
 .adm-grid-account { grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
 .adm-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .adm-card .admin-form > .button { align-self: flex-start; }
+.adm-stack .adm-card > :not(.adm-card-head) + form { margin-top: 12px; }
+.login-card .adm-update-note { margin-bottom: 14px; }
 .adm-create-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 [data-permissions] { display: flex; flex-direction: column; gap: 18px; }
 .adm-roles, .adm-perms { min-width: 0; margin: 0; padding: 0; border: 0; }

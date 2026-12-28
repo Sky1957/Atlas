@@ -241,6 +241,8 @@ SQL);
     $addColumn('users', 'totp_secret', $driver === 'sqlite' ? 'TEXT NULL' : 'VARCHAR(64) NULL');
     $addColumn('users', 'totp_last_step', $driver === 'sqlite' ? 'INTEGER NOT NULL DEFAULT 0' : 'BIGINT NOT NULL DEFAULT 0');
     $addColumn('users', 'recovery_codes', 'TEXT NULL');
+    // Augmenté pour déconnecter tous les appareils du compte.
+    $addColumn('users', 'session_version', $driver === 'sqlite' ? 'INTEGER NOT NULL DEFAULT 0' : 'INT UNSIGNED NOT NULL DEFAULT 0');
     // Thème du compte et ses propres couleurs (app/theme.php) ; couleur facultative d'une liste.
     $addColumn('users', 'theme', 'VARCHAR(40) NULL');
     $addColumn('users', 'custom_theme', 'VARCHAR(40) NULL');

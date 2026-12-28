@@ -299,9 +299,9 @@ const GITHUB_TOKEN = 'github_pat_...';
 
 ### Publier une nouvelle version
 
-1. Augmentez `APP_VERSION` dans `config.php`, par exemple `1.13.0`.
+1. Augmentez `APP_VERSION` dans `config.php`, par exemple `1.14.0`.
 2. Envoyez les fichiers à la racine de ce dépôt, et supprimez-y ceux qui n’existent plus. Ajoutez aussi leur nom à `OBSOLETE_FILES` dans `config.php` : les installations existantes les retireront.
-3. Créez une Release avec le tag `v1.13.0`. Le numéro doit être le même, sinon Atlas refuse la mise à jour.
+3. Créez une Release avec le tag `v1.14.0`. Le numéro doit être le même, sinon Atlas refuse la mise à jour.
 
 ### Revenir en arrière
 
@@ -322,12 +322,31 @@ Les copies faites pendant une mise à jour ne remplacent pas une vraie sauvegard
 ## Sécurité
 
 - Mots de passe hachés, essais de connexion limités.
-- Sessions fermées après 30 minutes sans activité, et au plus tard après 8 heures.
+- Sessions fermées après 30 minutes sans activité, et au plus tard après 8 heures (durées réglables).
 - Jeton CSRF sur chaque action et droits vérifiés par le serveur.
 - Pièces jointes accessibles seulement aux personnes qui ont accès au tableau.
-- A2F au choix de chaque compte, codes à usage unique et essais limités.
+- A2F au choix de chaque compte ou obligatoire, codes à usage unique et essais limités.
 - Changer un mot de passe déconnecte les autres appareils du compte.
 - Installation protégée par un code que seul le propriétaire du serveur peut lire.
+
+### Régler la sécurité
+
+`Panel admin > Sécurité` permet aux administrateurs de choisir :
+
+| Réglage | Au départ | Choix possibles |
+| --- | --- | --- |
+| A2F obligatoire | Non | Non, administrateurs, tout le monde |
+| Connexion par code seul | Autorisée | Autorisée, interdite |
+| Longueur des mots de passe | 12 caractères | 10 à 20, pour les nouveaux mots de passe |
+| Essais avant blocage | 8 | 5 à 15 |
+| Durée du blocage | 15 minutes | 15 minutes à 1 heure |
+| Déconnexion sans activité | 30 minutes | 15 minutes à 8 heures |
+| Durée maximale d’une session | 8 heures | 4 heures à 7 jours |
+
+- Avant de rendre l’A2F obligatoire, activez la vôtre. Les autres comptes se connectent toujours, mais n’ont accès qu’à leur profil tant qu’ils ne l’ont pas réglée. En cas de problème, voir [Compte bloqué](#compte-bloqué).
+- `Déconnecter tout le monde` ferme toutes les sessions sauf la vôtre. Pour une seule personne, ouvrez son compte dans `Utilisateurs > Gérer`.
+- Chaque changement est inscrit dans le journal d’audit. Les réglages sont gardés dans `data/security-config.php`.
+- Au-dessus de 30 minutes sans activité, les sessions sont gardées dans `data/sessions/`, car Debian et Ubuntu effacent plus tôt celles du dossier commun.
 
 Le dossier `data/` contient la base, les pièces jointes, les mots de passe de connexion et les jetons. **Ne le publiez jamais** : le `.gitignore` l’exclut, mais un glisser-déposer sur le site de GitHub ne tient pas compte de ce fichier. Vérifiez aussi qu’une adresse comme `/data/database.php` est refusée sur votre serveur.
 
@@ -354,7 +373,7 @@ Le dossier `data/` contient la base, les pièces jointes, les mots de passe de c
 | `db.php` | La base et ses tables |
 | `functions.php` | Fonctions communes, comptes, droits et automatisations |
 | `update.php` | Les mises à jour |
-| `app/` | Les pages et services : `account.php` (connexion, profil), `action.php` (les modifications), `admin.php`, `attachment.php`, `discord.php`, `install.php`, `mail.php` (SMTP), `theme.php` (thèmes et couleurs), `twofa.php` (codes et A2F), `whiteboard.php`. Le serveur web refuse d’y accéder directement. |
+| `app/` | Les pages et services : `account.php` (connexion, profil), `action.php` (les modifications), `admin.php`, `attachment.php`, `discord.php`, `install.php`, `mail.php` (SMTP), `security.php` (réglages de sécurité), `theme.php` (thèmes et couleurs), `twofa.php` (codes et A2F), `whiteboard.php`. Le serveur web refuse d’y accéder directement. |
 | `assets/` | Styles, scripts, logo et icônes dessinés pour Atlas, et la police Marcellus avec sa licence |
 | `docs/` | Les images de ce fichier |
 | `LICENSE`, `NOTICE` | La licence et la mention de l’auteur |

@@ -59,7 +59,8 @@ foreach ([['tasks', 'cards'], ['comments', 'comments']] as [$table, $key]) {
 $maxDay = max(1, ...array_map(static fn(array $d): int => $d['cards'] + $d['comments'], array_values($days)));
 $weekdays = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
 $roleNames = ['admin' => 'Administrateur', 'manager' => 'Manager', 'member' => 'Membre'];
-$auditNames = ['login' => 'Connexion', 'logout' => 'Déconnexion', 'create' => 'Création', 'update' => 'Modification', 'delete' => 'Suppression', 'move' => 'Déplacement', 'comment' => 'Commentaire', 'automation' => 'Automatisation', 'labels' => 'Étiquettes', 'create_user' => 'Création d’un compte', 'toggle_user' => 'Compte activé / désactivé', 'toggle_active' => 'Compte activé / désactivé', 'change_role' => 'Changement de rôle', 'change_permissions' => 'Rôle et permissions modifiés', 'update_user' => 'Compte modifié', 'delete_user' => 'Compte supprimé', 'reset_password' => 'Mot de passe réinitialisé', 'update_profile' => 'Profil modifié', 'change_password' => 'Mot de passe changé', 'add_member' => 'Membre ajouté', 'remove_member' => 'Membre retiré', 'install_update' => 'Mise à jour d’Atlas', 'save_discord' => 'Discord relié', 'disconnect_discord' => 'Discord déconnecté', 'save_mail' => 'Envoi d’e-mails réglé', 'disconnect_mail' => 'Envoi d’e-mails arrêté', 'change_login_mode' => 'Connexion ou A2F modifiée', 'reset_twofa' => 'A2F désactivée par un administrateur'];
+$auditNames = ['login' => 'Connexion', 'logout' => 'Déconnexion', 'create' => 'Création', 'update' => 'Modification', 'delete' => 'Suppression', 'move' => 'Déplacement', 'comment' => 'Commentaire', 'automation' => 'Automatisation', 'labels' => 'Étiquettes', 'create_user' => 'Création d’un compte', 'toggle_user' => 'Compte activé / désactivé', 'toggle_active' => 'Compte activé / désactivé', 'change_role' => 'Changement de rôle', 'change_permissions' => 'Rôle et permissions modifiés', 'update_user' => 'Compte modifié', 'delete_user' => 'Compte supprimé', 'reset_password' => 'Mot de passe réinitialisé', 'update_profile' => 'Profil modifié', 'change_password' => 'Mot de passe changé', 'add_member' => 'Membre ajouté', 'remove_member' => 'Membre retiré', 'install_update' => 'Mise à jour d’Atlas', 'save_discord' => 'Discord relié', 'disconnect_discord' => 'Discord déconnecté', 'save_mail' => 'Envoi d’e-mails réglé', 'disconnect_mail' => 'Envoi d’e-mails arrêté', 'change_login_mode' => 'Connexion ou A2F modifiée', 'reset_twofa' => 'A2F désactivée par un administrateur', 'logout_sessions' => 'Appareils déconnectés'];
+foreach (SECURITY_SETTINGS as $key => $setting) $auditNames['security_' . $key] = 'Réglage « ' . $setting['label'] . ' »';
 $account = null;
 if ($activeSection === 'users' && isset($_GET['user'])) {
     foreach ($users as $item) if ((int)$item['id'] === (int)$_GET['user']) $account = $item;
@@ -165,7 +166,7 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
                 <article class="adm-card">
                     <div class="adm-card-head"><h2>Mot de passe</h2></div>
                     <form class="admin-form" method="post" action="<?= $actionUrl ?>"><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="reset_password"><input type="hidden" name="user_id" value="<?= $accountId ?>">
-                        <label>Nouveau mot de passe<input name="password" type="password" required minlength="12" autocomplete="new-password"><small>12 caractères minimum.</small></label>
+                        <label>Nouveau mot de passe<input name="password" type="password" required minlength="<?= security_setting('password_min') ?>" autocomplete="new-password"><small><?= security_setting('password_min') ?> caractères minimum.</small></label>
                         <button class="button secondary" type="submit">Changer le mot de passe</button>
                     </form>
                 </article>
@@ -174,6 +175,7 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
                     <?php if ($isMe): ?><a class="button secondary" href="<?= e(route_url('profile', [], 'connexion')) ?>">Régler mon A2F</a>
                     <?php elseif ($account['login_mode'] !== 'password'): ?><form method="post" action="<?= $actionUrl ?>" data-confirm="Désactiver l’A2F de <?= e($account['name']) ?> ? Ce compte se connectera avec son mot de passe seul."><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="reset_twofa"><input type="hidden" name="user_id" value="<?= $accountId ?>"><button class="button secondary" type="submit">Désactiver les codes</button></form>
                     <?php else: ?><p class="muted-block">Chaque personne active son A2F depuis son profil.</p><?php endif; ?>
+                    <form method="post" action="<?= $actionUrl ?>" data-confirm="<?= $isMe ? 'Déconnecter vos autres appareils ?' : 'Déconnecter tous les appareils de ' . e($account['name']) . ' ?' ?>"><input type="hidden" name="_csrf" value="<?= $csrf ?>"><input type="hidden" name="action" value="logout_sessions"><input type="hidden" name="user_id" value="<?= $accountId ?>"><button class="button secondary" type="submit"><?= $isMe ? 'Déconnecter mes autres appareils' : 'Déconnecter ses appareils' ?></button></form>
                 </article>
                 <?php if (!$isMe): ?>
                 <article class="adm-card">
@@ -213,7 +215,7 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
                 <div class="adm-create-fields">
                     <label>Nom complet<input name="name" required minlength="2" maxlength="100" value="<?= old('name') ?>" autocomplete="off"></label>
                     <label>Email<input name="email" type="email" required maxlength="190" value="<?= old('email') ?>" autocomplete="off"></label>
-                    <label>Mot de passe<input name="password" type="password" required minlength="12" autocomplete="new-password"><small>12 caractères minimum.</small></label>
+                    <label>Mot de passe<input name="password" type="password" required minlength="<?= security_setting('password_min') ?>" autocomplete="new-password"><small><?= security_setting('password_min') ?> caractères minimum.</small></label>
                 </div>
                 <?php $permissionFields(old('role', 'member'), ['permissions' => $_SESSION['_old']['permissions'] ?? '']); ?>
                 <button class="button primary" type="submit">Créer le compte</button>
@@ -258,12 +260,13 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
 
     <?php else: ?>
         <div class="adm-grid">
+            <?php security_admin_section($users); ?>
             <article class="adm-card">
                 <div class="adm-card-head"><div><h2>Protections actives</h2></div></div>
                 <ul class="adm-checks">
                     <li class="is-ok"><b>Sessions sécurisées</b><small>Cookies HttpOnly et SameSite, identifiant renouvelé</small></li>
                     <li class="is-ok"><b>Protection CSRF</b><small>Jeton vérifié sur chaque action</small></li>
-                    <li class="<?= $stats['failed_logins'] > 10 ? 'is-warn' : 'is-ok' ?>"><b>Limitation des tentatives</b><small><?= $stats['failed_logins'] ?> échec(s) sur 24 h</small></li>
+                    <li class="<?= $stats['failed_logins'] > 10 ? 'is-warn' : 'is-ok' ?>"><b>Limitation des tentatives</b><small><?= security_setting('login_tries') ?> essais, puis <?= security_setting('block_minutes') ?> minutes d’attente. <?= $stats['failed_logins'] ?> échec(s) sur 24 h</small></li>
                     <li class="is-ok"><b>Pièces jointes protégées</b><small>Servies seulement aux membres du tableau</small></li>
                 </ul>
             </article>
@@ -277,7 +280,7 @@ layout_start('Administration · ' . $sections[$activeSection]['label'], $user, '
             </article>
             <article class="adm-card adm-span-2">
                 <div class="adm-card-head"><div><h2>Journal d’audit</h2><p>Les 40 dernières actions.</p></div><label class="adm-search"><span aria-hidden="true"><?= icon('search') ?></span><input type="search" placeholder="Filtrer…" data-adm-filter="audit" aria-label="Filtrer le journal"></label></div>
-                <ul class="adm-timeline" data-adm-rows="audit"><?php foreach ($auditLogs as $log): ?><li data-adm-row><span class="avatar avatar-xs"><?= avatar_face($log['name'] ?: 'Système', $log['avatar']) ?></span><span><b><?= e($log['name'] ?: 'Système') ?></b> · <?= e($auditNames[$log['action']] ?? $log['action']) ?> <span class="adm-muted"><?= e($log['entity_type']) ?> #<?= e((string)$log['entity_id']) ?></span></span><small><?= e(format_datetime($log['created_at'])) ?></small></li><?php endforeach; ?></ul>
+                <ul class="adm-timeline" data-adm-rows="audit"><?php foreach ($auditLogs as $log): ?><li data-adm-row><span class="avatar avatar-xs"><?= avatar_face($log['name'] ?: 'Système', $log['avatar']) ?></span><span><b><?= e($log['name'] ?: 'Système') ?></b> · <?= e($auditNames[$log['action']] ?? $log['action']) ?> <span class="adm-muted"><?= e($log['entity_type']) ?><?= $log['entity_id'] !== null ? ' #' . e((string)$log['entity_id']) : '' ?></span></span><small><?= e(format_datetime($log['created_at'])) ?></small></li><?php endforeach; ?></ul>
             </article>
         </div>
     <?php endif; ?>

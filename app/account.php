@@ -95,7 +95,7 @@ if (ATLAS_ROUTE === '/login') {
             $email = strtolower(post_string('email', 190));
             $password = post_secret('password');
             if (login_blocked($email, $ip)) {
-                $error = 'Trop de tentatives. Réessayez dans quelques minutes.';
+                $error = login_blocked_message();
             } elseif ($step === 'use_code') {
                 if (!valid_email($email)) {
                     $error = 'Indiquez d’abord votre email.';
@@ -135,7 +135,7 @@ if (ATLAS_ROUTE === '/login') {
     // Après le mot de passe, on peut dire précisément où est le code. Sans mot de passe, la page est la même pour tous.
     $methods = $pendingAccount ? code_methods($pendingAccount) : ['app', ...(mail_settings() ? ['email'] : [])];
     $codeHint = $methods === ['email'] ? 'Tapez le code à 6 chiffres reçu par e-mail.' : ($methods === ['app'] ? 'Tapez le code à 6 chiffres affiché par votre application d’authentification.' : 'Tapez le code à 6 chiffres de votre application d’authentification, ou celui reçu par e-mail.');
-    $offerCode = !$pending && !(defined('DISABLE_2FA') && DISABLE_2FA) && db()->query("SELECT 1 FROM users WHERE login_mode = 'code' AND is_active = 1 LIMIT 1")->fetchColumn();
+    $offerCode = !$pending && security_setting('allow_code') === 'yes' && !(defined('DISABLE_2FA') && DISABLE_2FA) && db()->query("SELECT 1 FROM users WHERE login_mode = 'code' AND is_active = 1 LIMIT 1")->fetchColumn();
     if ($error !== '') remember_old(['email' => $email ?? '']);
     $flash = get_flash();
 ?><!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="author" type="text/plain" href="<?= e(app_url('humans.txt')) ?>"><title>Connexion · Atlas</title><?= style_links() ?></head><body class="auth-split"><?= auth_panel((bool)$pending) ?><main class="auth-main"><div class="auth-content"><?php if ($pending): ?><div class="auth-heading"><h1>Entrez votre code</h1><p><?= e($codeHint) ?></p></div><?php else: ?><div class="auth-heading"><h1>Connexion</h1></div><?php endif; ?><?php if ($flash): ?><div class="flash <?= e($flash['type']) ?>" role="status" aria-live="polite"><span><?= e($flash['message']) ?></span><button type="button" class="flash-close" aria-label="Fermer"><?= icon('close') ?></button></div><?php endif; ?><?php if ($error): ?><div class="flash error" role="alert" aria-live="assertive"><span><?= e($error) ?></span><button type="button" class="flash-close" aria-label="Fermer"><?= icon('close') ?></button></div><?php endif; ?><?php if ($pending): ?><form method="post" class="auth-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><label>Code<input class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" autofocus></label><?php if ($pending['purpose'] === '2fa'): ?><details class="auth-recovery"><summary>Utiliser un code de secours</summary><label>Code de secours<input name="recovery" maxlength="11" autocomplete="off" placeholder="xxxxx-xxxxx"></label></details><?php endif; ?><button class="button primary full" type="submit" name="step" value="verify_code">Se connecter</button><?php if (in_array('email', $methods, true)): ?><button class="button secondary full" type="submit" name="step" value="send_code"><?= $methods === ['email'] ? 'Renvoyer le code' : 'Recevoir un code par e-mail' ?></button><?php endif; ?><button class="link-button" type="submit" name="step" value="cancel">Revenir à la connexion</button></form><?php else: ?><form method="post" class="auth-form"><input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><label>Email<input name="email" type="email" required autocomplete="username" autofocus value="<?= old('email') ?>"></label><div class="auth-password"><label>Mot de passe<input name="password" type="password" required autocomplete="current-password"></label><button class="link-button" type="button" data-show-password hidden>Afficher</button></div><button class="button primary full" type="submit">Se connecter</button><?php if ($offerCode): ?><button class="button secondary full" type="submit" name="step" value="use_code" formnovalidate>Utiliser un code à la place</button><?php endif; ?></form><?php endif; ?></div><footer class="auth-footer"><?= atlas_credit() ?></footer></main><script src="<?= e(asset_url('assets/app.js')) ?>" defer></script></body></html><?php clear_old();
@@ -180,12 +180,12 @@ layout_start('Mon profil', $user, 'profile');
     </section>
 
     <section class="panel profile-card profile-security-card">
-        <div class="profile-card-heading"><div class="profile-card-icon profile-icon-purple"><?= icon('shield') ?></div><div><span class="eyebrow">Protection</span><h2>Sécurité du compte</h2><p>Utilisez un mot de passe unique d’au moins 12 caractères.</p></div></div>
+        <div class="profile-card-heading"><div class="profile-card-icon profile-icon-purple"><?= icon('shield') ?></div><div><span class="eyebrow">Protection</span><h2>Sécurité du compte</h2><p>Utilisez un mot de passe unique d’au moins <?= security_setting('password_min') ?> caractères.</p></div></div>
         <div class="security-status"><span class="security-check"><?= icon('check') ?></span><div><strong>Compte protégé</strong><small>Session sécurisée et protection CSRF actives.</small></div></div>
         <form class="profile-form" method="post" action="<?= e(route_url('action')) ?>">
             <input type="hidden" name="_csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="change_password">
             <label>Mot de passe actuel<input name="current_password" type="password" required autocomplete="current-password"></label>
-            <div class="profile-form-split"><label>Nouveau mot de passe<input name="new_password" type="password" required minlength="12" autocomplete="new-password"></label><label>Confirmation<input name="new_password_confirmation" type="password" required minlength="12" autocomplete="new-password"></label></div>
+            <div class="profile-form-split"><label>Nouveau mot de passe<input name="new_password" type="password" required minlength="<?= security_setting('password_min') ?>" autocomplete="new-password"></label><label>Confirmation<input name="new_password_confirmation" type="password" required minlength="<?= security_setting('password_min') ?>" autocomplete="new-password"></label></div>
             <button class="button secondary" type="submit">Modifier le mot de passe</button>
         </form>
     </section>
@@ -197,6 +197,9 @@ $hasApp = !empty($account['totp_secret']);
 $hasEmailCodes = (int)$account['twofa_email'] === 1;
 $canEmail = mail_settings() !== null;
 $mode = login_mode($account);
+$modes = allowed_login_modes($account);
+$chosenMode = isset($modes[$account['login_mode']]) ? $account['login_mode'] : array_key_first($modes);
+$mustSetTwofa = twofa_missing($user);
 $newSecret = (string)($_SESSION['new_totp_secret'] ?? '');
 $emailSetup = ($_SESSION['email_code']['purpose'] ?? '') === 'setup' && ($_SESSION['email_code']['expires'] ?? 0) > time();
 $newCodes = $_SESSION['new_recovery_codes'] ?? [];
@@ -206,6 +209,7 @@ $secureForm = static fn(string $action): string => '<form method="post" class="p
 ?>
 <section class="panel profile-card login-card" id="connexion">
     <div class="profile-card-heading"><div class="profile-card-icon"><?= icon('key') ?></div><div><span class="eyebrow">Connexion</span><h2>Codes et A2F</h2><p>Actuellement : <b><?= e(lcfirst(LOGIN_MODES[$mode]['label'])) ?></b>.</p></div></div>
+    <?php if ($mustSetTwofa): ?><p class="adm-update-note" role="alert"><b>L’A2F est obligatoire pour votre compte.</b> Tapez votre mot de passe, puis ajoutez une application d’authentification<?= $canEmail ? ' ou les codes par e-mail' : '' ?>. Le reste d’Atlas s’ouvrira ensuite.</p><?php endif; ?>
     <?php if ($newCodes): ?><div class="recovery-codes"><b>Vos codes de secours</b><p>Gardez-les ailleurs que sur ce téléphone. Chacun marche une fois si vous n’avez plus vos codes. Ils ne seront plus affichés.</p><ul><?php foreach ($newCodes as $code): ?><li><code><?= e($code) ?></code></li><?php endforeach; ?></ul></div><?php endif; ?>
     <?php if (!security_unlocked()): ?>
     <?= $secureForm('unlock_security') ?><label>Mot de passe actuel<input name="current_password" type="password" required autocomplete="current-password"></label><button class="button secondary" type="submit">Modifier la connexion</button></form>
@@ -225,7 +229,7 @@ $secureForm = static fn(string $action): string => '<form method="post" class="p
             <?= $secureForm('cancel_setup') ?><button class="link-button" type="submit">Annuler</button></form></div></div><?php endif; ?>
     </div>
     <?php if ($hasApp || $hasEmailCodes): ?>
-    <?= $secureForm('save_login_mode') ?><fieldset class="adm-roles"><legend class="field-title">Pour me connecter</legend><?php foreach (LOGIN_MODES as $key => $option): ?><label class="adm-role-choice"><input type="radio" name="login_mode" value="<?= e($key) ?>" <?= $account['login_mode'] === $key ? 'checked' : '' ?>><span><b><?= e($option['label']) ?></b><small><?= e($option['hint']) ?></small></span></label><?php endforeach; ?></fieldset><button class="button primary" type="submit">Enregistrer</button></form>
+    <?= $secureForm('save_login_mode') ?><fieldset class="adm-roles"><legend class="field-title">Pour me connecter</legend><?php foreach ($modes as $key => $option): ?><label class="adm-role-choice"><input type="radio" name="login_mode" value="<?= e($key) ?>" <?= $chosenMode === $key ? 'checked' : '' ?>><span><b><?= e($option['label']) ?></b><small><?= e($option['hint']) ?></small></span></label><?php endforeach; ?></fieldset><button class="button primary" type="submit">Enregistrer</button></form>
     <?php endif; ?>
     <?php if ($account['login_mode'] === '2fa'): ?><?= $secureForm('new_recovery_codes') ?><p class="muted-block"><?= $recoveryLeft ?> code(s) de secours restant(s).</p><button class="button secondary" type="submit">Créer de nouveaux codes de secours</button></form><?php endif; ?>
     <?php endif; ?>

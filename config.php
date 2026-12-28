@@ -5,7 +5,7 @@ const APP_NAME = 'Atlas';
 const APP_ENV = 'production';
 
 // À augmenter à chaque release : le tag GitHub doit porter le même numéro (v1.0.0 -> v1.1.0).
-const APP_VERSION = '1.12.3';
+const APP_VERSION = '1.13.0';
 // Dépôt GitHub des mises à jour, au format « proprietaire/depot ».
 const ATLAS_REPO = 'Sky1957/Atlas';
 // Fichiers des versions précédentes devenus inutiles : déplacés dans la sauvegarde s'ils sont encore là.
@@ -90,8 +90,7 @@ register_shutdown_function(function (): void {
 const DB_PATH_DEFAULT = __DIR__ . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'atlas.sqlite';
 defined('DB_PATH') || define('DB_PATH', DB_PATH_DEFAULT);
 const SESSION_NAME = 'atlas_session';
-const SESSION_IDLE_SECONDS = 1800;
-const SESSION_ABSOLUTE_SECONDS = 28800;
+require_once __DIR__ . '/app/security.php';
 
 // L'en-tête du proxy sert seulement à durcir les cookies : le falsifier n'apporte rien.
 function request_is_https(): bool
@@ -113,6 +112,8 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
     ini_set('session.use_strict_mode', '1');
     ini_set('session.use_only_cookies', '1');
     ini_set('session.use_trans_sid', '0');
+    define('SYSTEM_SESSION_PATH', session_save_path());
+    prepare_session_storage();
     session_start();
 }
 
@@ -227,8 +228,9 @@ function action_return_url(string $action): string
 {
     if ($action === 'create_user') return route_url('admin', ['section' => 'users'], 'add-user');
     if (in_array($action, ['toggle_user', 'save_permissions', 'update_user', 'delete_user', 'reset_password', 'reset_twofa'], true)) return route_url('admin', ['section' => 'users', 'user' => post_int('user_id')]);
+    if ($action === 'logout_sessions') return route_url('admin', post_int('user_id') > 0 ? ['section' => 'users', 'user' => post_int('user_id')] : ['section' => 'security']);
     if ($action === 'toggle_project_status') return route_url('admin', ['section' => 'projects']);
-    if (in_array($action, ['maintenance_vacuum', 'maintenance_cleanup', 'export_audit'], true)) return route_url('admin', ['section' => 'security']);
+    if (in_array($action, ['maintenance_vacuum', 'maintenance_cleanup', 'export_audit', 'save_security'], true)) return route_url('admin', ['section' => 'security']);
     if (in_array($action, ['save_discord', 'repost_discord', 'disconnect_discord'], true)) return route_url('admin', ['section' => 'discord']);
     if (in_array($action, ['save_mail', 'disconnect_mail'], true)) return route_url('admin', ['section' => 'mail']);
     if (in_array($action, TWOFA_ACTIONS, true)) return route_url('profile', [], 'connexion');
@@ -428,8 +430,8 @@ function enforce_session_limits(): void
         return;
     }
     $now = time();
-    if (($now - (int)($_SESSION['last_activity'] ?? $now)) > SESSION_IDLE_SECONDS ||
-        ($now - (int)($_SESSION['created_at'] ?? $now)) > SESSION_ABSOLUTE_SECONDS) {
+    if (($now - (int)($_SESSION['last_activity'] ?? $now)) > security_setting('idle_minutes') * 60 ||
+        ($now - (int)($_SESSION['created_at'] ?? $now)) > security_setting('session_hours') * 3600) {
         $_SESSION = [];
         if (ini_get('session.use_cookies')) {
             $params = session_get_cookie_params();

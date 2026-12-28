@@ -34,7 +34,15 @@ function code_methods(array $account): array
 function login_mode(array $account): string
 {
     if (defined('DISABLE_2FA') && DISABLE_2FA) return 'password';
+    if ($account['login_mode'] === 'code' && security_setting('allow_code') === 'no') return 'password';
     return isset(LOGIN_MODES[$account['login_mode']]) && code_methods($account) ? $account['login_mode'] : 'password';
+}
+
+// Modes que ce compte peut choisir, selon les réglages de sécurité du panel admin.
+function allowed_login_modes(array $account): array
+{
+    if (twofa_required($account)) return array_intersect_key(LOGIN_MODES, ['2fa' => true]);
+    return security_setting('allow_code') === 'no' ? array_diff_key(LOGIN_MODES, ['code' => true]) : LOGIN_MODES;
 }
 
 function security_unlocked(): bool
@@ -97,7 +105,8 @@ function code_blocked(string $purpose, string $email, string $ip): string
 {
     $key = code_key($purpose, $email);
     if ($purpose === 'code' && attempts_since($key, 86400) >= 10) return 'Trop de codes incorrects. Connectez-vous avec votre mot de passe.';
-    if (attempts_since($key, 3600) >= 10 || login_blocked($key, $ip)) return 'Trop de codes incorrects. Réessayez dans une heure.';
+    if (attempts_since($key, 3600) >= 10) return 'Trop de codes incorrects. Réessayez dans une heure.';
+    if (login_blocked($key, $ip)) return login_blocked_message('codes incorrects');
     return '';
 }
 
@@ -188,7 +197,7 @@ function twofa_action(string $action, array $user): string
     $ip = substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
     $update = static fn(string $set, array $values = []) => db()->prepare('UPDATE users SET ' . $set . ' WHERE id = ?')->execute([...$values, (int)$account['id']]);
     if ($action === 'unlock_security') {
-        if (login_blocked($account['email'], $ip)) throw new RuntimeException('Trop de tentatives. Réessayez dans quelques minutes.');
+        if (login_blocked($account['email'], $ip)) throw new RuntimeException(login_blocked_message());
         if (!password_verify(post_secret('current_password'), $account['password_hash'])) {
             record_login_attempt($account['email'], $ip, false);
             throw new RuntimeException('Le mot de passe est incorrect.');
@@ -207,14 +216,25 @@ function twofa_action(string $action, array $user): string
         $now = login_account('id', (int)$account['id']);
         if (empty($now['totp_secret']) && (int)$now['twofa_email'] !== 1) $update("login_mode = 'password', recovery_codes = NULL");
     };
-    $choose = $account['login_mode'] === 'password' ? ' Choisissez maintenant comment vous connecter.' : '';
+    $setMode = static function (string $mode) use ($account, $update): void {
+        $update('login_mode = ?', [$mode]);
+        if ($mode === '2fa' && !json_decode((string)$account['recovery_codes'], true)) create_recovery_codes((int)$account['id']);
+    };
+    // Si l'A2F est obligatoire, elle démarre dès qu'un moyen d'obtenir un code est ajouté.
+    $afterAdding = static function () use ($account, $setMode): string {
+        if (twofa_required($account) && $account['login_mode'] !== '2fa') {
+            $setMode('2fa');
+            return ' Votre A2F est active.';
+        }
+        return $account['login_mode'] === 'password' ? ' Choisissez maintenant comment vous connecter.' : '';
+    };
     switch ($action) {
         case 'save_login_mode':
             $mode = post_string('login_mode', 20);
             if (!isset(LOGIN_MODES[$mode])) throw new RuntimeException('Choisissez un mode de connexion.');
             if ($mode !== 'password' && !code_methods($account)) throw new RuntimeException('Ajoutez d’abord une application ou les codes par e-mail.');
-            $update('login_mode = ?', [$mode]);
-            if ($mode === '2fa' && !json_decode((string)$account['recovery_codes'], true)) create_recovery_codes((int)$account['id']);
+            if (!isset(allowed_login_modes($account)[$mode])) throw new RuntimeException('Un administrateur a interdit ce mode de connexion.');
+            $setMode($mode);
             return 'Connexion : ' . lcfirst(LOGIN_MODES[$mode]['label']) . '.';
         case 'start_totp':
             $_SESSION['new_totp_secret'] = base32_encode(random_bytes(20));
@@ -225,7 +245,7 @@ function twofa_action(string $action, array $user): string
             $check(static fn(string $code): bool => totp_step($secret, $code) > 0);
             $update('totp_secret = ?, totp_last_step = 0', [$secret]);
             unset($_SESSION['new_totp_secret']);
-            return 'Application ajoutée.' . $choose;
+            return 'Application ajoutée.' . $afterAdding();
         case 'cancel_setup':
             unset($_SESSION['new_totp_secret'], $_SESSION['email_code']);
             return '';
@@ -239,7 +259,7 @@ function twofa_action(string $action, array $user): string
         case 'confirm_email_codes':
             $check(static fn(string $code): bool => email_code_valid($account, 'setup', $code));
             $update('twofa_email = 1');
-            return 'Codes par e-mail activés.' . $choose;
+            return 'Codes par e-mail activés.' . $afterAdding();
         case 'remove_email_codes':
             $update('twofa_email = 0');
             $forgetUnused();

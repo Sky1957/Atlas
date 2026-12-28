@@ -162,7 +162,7 @@ try {
             $stmt->execute([$user['id']]);
             $hash = (string)$stmt->fetchColumn();
             if (!password_verify($currentPassword, $hash)) throw new RuntimeException('Le mot de passe actuel est incorrect.');
-            if (text_length($newPassword) < 12 || $newPassword !== $confirmation) throw new RuntimeException('Le nouveau mot de passe doit contenir 12 caractères minimum et les deux saisies doivent correspondre.');
+            if (text_length($newPassword) < security_setting('password_min') || $newPassword !== $confirmation) throw new RuntimeException('Le nouveau mot de passe doit contenir ' . security_setting('password_min') . ' caractères minimum et les deux saisies doivent correspondre.');
             set_user_password((int)$user['id'], $newPassword);
             audit('change_password', 'user', (int)$user['id']);
             flash('success', 'Mot de passe modifié.');
@@ -959,7 +959,7 @@ try {
             $role = in_array($requestedRole, ['admin', 'manager', 'member'], true) ? $requestedRole : 'member';
             if (text_length($name) < 2) throw new RuntimeException('Le nom doit contenir au moins 2 caractères.');
             if (!valid_email($email)) throw new RuntimeException('L’adresse email est invalide.');
-            if (text_length($password) < 12) throw new RuntimeException('Le mot de passe doit contenir au moins 12 caractères.');
+            if (text_length($password) < security_setting('password_min')) throw new RuntimeException('Le mot de passe doit contenir au moins ' . security_setting('password_min') . ' caractères.');
 
             $duplicate = $pdo->prepare('SELECT 1 FROM users WHERE email = ? LIMIT 1');
             $duplicate->execute([$email]);
@@ -1099,7 +1099,7 @@ try {
             require_role('admin');
             $targetId = post_int('user_id');
             $password = post_secret('password');
-            if ($targetId <= 0 || text_length($password) < 12) throw new RuntimeException('Le mot de passe doit contenir au moins 12 caractères.');
+            if ($targetId <= 0 || text_length($password) < security_setting('password_min')) throw new RuntimeException('Le mot de passe doit contenir au moins ' . security_setting('password_min') . ' caractères.');
             $target = $pdo->prepare('SELECT id FROM users WHERE id = ? LIMIT 1');
             $target->execute([$targetId]);
             if (!$target->fetchColumn()) throw new RuntimeException('Utilisateur introuvable.');
@@ -1113,6 +1113,19 @@ try {
             $pdo->prepare("UPDATE users SET login_mode = 'password', twofa_email = 0, totp_secret = NULL, recovery_codes = NULL WHERE id = ?")->execute([$targetId]);
             audit('reset_twofa', 'user', $targetId);
             flash('success', 'A2F désactivée. Ce compte se connecte avec son mot de passe seul.');
+            redirect(action_return_url($action));
+        case 'save_security':
+            require_role('admin');
+            $changed = security_save($user);
+            foreach ($changed as $key => $label) audit('security_' . $key, $label);
+            flash('success', $changed ? 'Réglages de sécurité enregistrés.' : 'Aucun réglage n’a changé.');
+            redirect(action_return_url($action));
+        case 'logout_sessions':
+            require_role('admin');
+            $targetId = post_int('user_id');
+            close_sessions($targetId);
+            audit('logout_sessions', $targetId ? 'user' : 'tous les comptes', $targetId ?: null);
+            flash('success', $targetId ? 'Appareils déconnectés.' : 'Tout le monde est déconnecté, sauf vous sur cet appareil.');
             redirect(action_return_url($action));
         case 'toggle_project_status':
             require_role('admin');

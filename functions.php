@@ -78,11 +78,11 @@ function current_user(): ?array
     if (empty($_SESSION['user_id'])) {
         return $user = null;
     }
-    $stmt = db()->prepare('SELECT id, name, email, role, permissions, avatar, theme, custom_theme, is_active, last_login_at, password_hash FROM users WHERE id = ? LIMIT 1');
+    $stmt = db()->prepare('SELECT id, name, email, role, permissions, avatar, theme, custom_theme, is_active, last_login_at, password_hash, session_version FROM users WHERE id = ? LIMIT 1');
     $stmt->execute([(int)$_SESSION['user_id']]);
     $user = $stmt->fetch() ?: null;
-    // Changer le mot de passe ferme les autres sessions ouvertes sur ce compte.
-    if (!$user || !(int)$user['is_active'] || !hash_equals(password_fingerprint($user['password_hash']), (string)($_SESSION['password_fingerprint'] ?? ''))) {
+    // Changer le mot de passe ou déconnecter les appareils ferme les autres sessions ouvertes sur ce compte.
+    if (!$user || !(int)$user['is_active'] || !hash_equals(password_fingerprint($user['password_hash']), (string)($_SESSION['password_fingerprint'] ?? '')) || (int)$user['session_version'] !== (int)($_SESSION['session_version'] ?? 0)) {
         logout_user();
         return $user = null;
     }
@@ -109,11 +109,25 @@ function set_user_password(int $userId, string $password): string
     return $hash;
 }
 
+// Ferme les sessions d'un compte, ou de tous (0), sauf celle qui le demande.
+function close_sessions(int $userId = 0): void
+{
+    $stmt = db()->prepare('UPDATE users SET session_version = session_version + 1' . ($userId ? ' WHERE id = ?' : ''));
+    $stmt->execute($userId ? [$userId] : []);
+    $mine = (int)($_SESSION['user_id'] ?? 0);
+    if ($mine === 0 || ($userId !== 0 && $userId !== $mine)) return;
+    $stmt = db()->prepare('SELECT session_version FROM users WHERE id = ?');
+    $stmt->execute([$mine]);
+    session_regenerate_id(true);
+    $_SESSION['session_version'] = (int)$stmt->fetchColumn();
+}
+
 function login_user(array $user): void
 {
     session_regenerate_id(true);
     $_SESSION['user_id'] = (int)$user['id'];
     $_SESSION['password_fingerprint'] = password_fingerprint($user['password_hash']);
+    $_SESSION['session_version'] = (int)$user['session_version'];
     $_SESSION['created_at'] = time();
     $_SESSION['last_activity'] = time();
     $_SESSION['_csrf'] = bin2hex(random_bytes(32));
@@ -154,6 +168,7 @@ function require_login(): array
         flash('error', 'Connectez-vous pour accéder à votre espace.');
         redirect(route_url('login'));
     }
+    if (ATLAS_ROUTE !== '/profile' && twofa_missing($user) && !(ATLAS_ROUTE === '/action' && in_array(post_string('action', 60), TWOFA_ACTIONS, true))) redirect(route_url('profile', [], 'connexion'));
     return $user;
 }
 
@@ -245,14 +260,19 @@ function db_datetime(int $timestamp): string
 
 function login_blocked(string $email, string $ip): bool
 {
-    $since = db_datetime(time() - 15 * 60);
-    $stmt = db()->prepare('SELECT email, ip_address FROM login_attempts WHERE successful = 0 AND created_at >= ? AND (email = ? OR ip_address = ?) LIMIT 500');
-    $stmt->execute([$since, $email, $ip]);
-    $attempts = $stmt->fetchAll();
-    $sameEmail = array_filter($attempts, static fn(array $row): bool => $row['email'] === $email);
-    $sameIp = array_filter($attempts, static fn(array $row): bool => $row['ip_address'] === $ip);
-    // Le seuil par email seul est plus haut : sinon n'importe qui pourrait bloquer le compte d'un autre.
-    return count(array_intersect_key($sameEmail, $sameIp)) >= 8 || count($sameIp) >= 30 || count($sameEmail) >= 50;
+    $failures = static function (string $where, array $values, int $minutes): int {
+        $stmt = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE successful = 0 AND created_at >= ? AND ' . $where);
+        $stmt->execute([db_datetime(time() - $minutes * 60), ...$values]);
+        return (int)$stmt->fetchColumn();
+    };
+    if ($failures('email = ? AND ip_address = ?', [$email, $ip], security_setting('block_minutes')) >= security_setting('login_tries')) return true;
+    // Seuils plus hauts et durée fixe pour l'email seul ou l'adresse IP seule : sinon n'importe qui pourrait bloquer les autres longtemps.
+    return $failures('ip_address = ?', [$ip], 15) >= 30 || $failures('email = ?', [$email], 15) >= 50;
+}
+
+function login_blocked_message(string $what = 'tentatives'): string
+{
+    return 'Trop de ' . $what . '. Réessayez dans ' . security_setting('block_minutes') . ' minutes.';
 }
 
 function record_login_attempt(string $email, string $ip, bool $successful): void
