@@ -53,7 +53,11 @@ function mail_connect(array $user): void
     if ($settings['user'] === '') $settings['password'] = '';
     if ($settings['user'] !== '' && $encryption === 'none' && !mail_host_is_local($settings['host'])) throw new RuntimeException('Sans chiffrement, le mot de passe SMTP passerait en clair sur internet. Choisissez STARTTLS ou SSL/TLS.');
 
-    mail_send($user['email'], 'Essai d’envoi', "Bonjour " . $user['name'] . ",\n\nCet e-mail confirme que " . APP_NAME . " peut envoyer des e-mails.", $settings);
+    mail_send($user['email'], 'Essai d’envoi', [
+        'title' => 'L’envoi d’e-mails fonctionne',
+        'intro' => 'Bonjour ' . $user['name'] . ', ' . APP_NAME . ' peut maintenant envoyer les codes de connexion et de mot de passe oublié.',
+        'note' => 'Vous recevez cet essai parce que vous venez de régler l’envoi d’e-mails dans le panel admin.',
+    ], $settings);
 
     $content = MAIL_FILE_PREFIX . json_encode($settings, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     if (@file_put_contents(mail_path(), $content, LOCK_EX) !== strlen($content)) throw new RuntimeException('Impossible d’enregistrer les réglages dans le dossier privé des données.');
@@ -66,14 +70,71 @@ function mail_disconnect(): void
 }
 
 /* ---------- Envoi ---------- */
+// Contenu d'un e-mail : 'title', 'intro', 'note', et si besoin 'code' (chiffres seuls) avec 'validity'.
+// Aucun lien ni image distante : l'adresse du site vient d'un en-tête falsifiable, et une image distante servirait de pisteur.
+function mail_text(array $mail): string
+{
+    $code = isset($mail['code']) ? mail_code_parts($mail['code']) : [];
+    return implode("\n\n", array_filter([
+        $mail['title'],
+        $mail['intro'],
+        $code ? 'Votre code : ' . implode(' ', $code) . "\n" . $mail['validity'] : '',
+        $mail['note'],
+        "-- \n" . 'E-mail automatique envoyé par ' . APP_NAME . '.',
+    ]));
+}
+
+// 8 chiffres se lisent mieux en deux groupes.
+function mail_code_parts(string $code): array
+{
+    return strlen($code) === 8 ? str_split($code, 4) : [$code];
+}
+
+// Tableaux et styles dans les balises : c'est ce que comprennent Outlook et les messageries qui retirent <style>.
+function mail_html(array $mail): string
+{
+    $sans = "font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;";
+    $code = '';
+    if (isset($mail['code'])) {
+        // L'écart entre les groupes est une marge, pas une espace : un double-clic copie le code entier.
+        $digits = implode('</span><span style="padding-left:14px">', array_map('e', mail_code_parts($mail['code'])));
+        $code = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px"><tr><td class="box" align="center" bgcolor="#f6f5f1" style="padding:22px 12px 18px;background-color:#f6f5f1;border-radius:10px">'
+            . '<div class="code" style="font-family:Consolas,Menlo,\'Courier New\',monospace;font-size:36px;line-height:44px;font-weight:bold;letter-spacing:4px;color:#1d2330;white-space:nowrap;-webkit-user-select:all;user-select:all"><span>' . $digits . '</span></div>'
+            . '<div class="soft" style="' . $sans . 'font-size:14px;line-height:20px;color:#5a6172;padding-top:6px">' . e($mail['validity']) . '</div></td></tr></table>';
+    }
+    // Le dégradé d'une seule couleur empêche Gmail d'éclaircir le bandeau en mode sombre.
+    return '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><meta name="format-detection" content="telephone=no"><title>' . e($mail['title']) . '</title>'
+        . '<style>:root{color-scheme:light dark}@media (max-width:480px){.pad{padding-left:22px!important;padding-right:22px!important}}@media (prefers-color-scheme:dark){.page,.box{background-color:#12161f!important}.card{background-color:#1d2330!important}.title,.text{color:#f6f5f1!important}.code{color:#f2a541!important}.soft{color:#aeb5c4!important}}</style></head>'
+        . '<body class="page" style="margin:0;padding:0;background-color:#f6f5f1">'
+        . '<table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f6f5f1" style="background-color:#f6f5f1"><tr><td align="center" style="padding:28px 12px">'
+        . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px">'
+        . '<tr><td class="pad" bgcolor="#1d2330" style="padding:22px 36px;background-color:#1d2330;background-image:linear-gradient(#1d2330,#1d2330);border-bottom:4px solid #f2a541;border-radius:14px 14px 0 0"><img src="cid:logo" width="140" height="38" alt="' . e(strtoupper(APP_NAME)) . '" style="display:block;border:0;color:#f6f5f1;font-family:Georgia,serif;font-size:26px;line-height:38px;letter-spacing:3px"></td></tr>'
+        . '<tr><td class="card pad" bgcolor="#ffffff" style="padding:32px 36px 30px;background-color:#ffffff;border-radius:0 0 14px 14px">'
+        . '<h1 class="title" style="margin:0 0 12px;font-family:Georgia,\'Times New Roman\',serif;font-size:25px;line-height:32px;font-weight:normal;color:#1d2330">' . e($mail['title']) . '</h1>'
+        . '<p class="text" style="margin:0 0 24px;' . $sans . 'font-size:16px;line-height:25px;color:#1d2330">' . e($mail['intro']) . '</p>'
+        . $code
+        . '<p class="soft" style="margin:0;' . $sans . 'font-size:14px;line-height:22px;color:#5a6172">' . e($mail['note']) . '</p></td></tr>'
+        . '<tr><td class="soft" align="center" style="padding:18px 12px 0;' . $sans . 'font-size:12px;line-height:18px;color:#5a6172">E-mail automatique envoyé par ' . e(APP_NAME) . '.</td></tr>'
+        . '</table></td></tr></table></body></html>';
+}
+
 // Lève une RuntimeException au message affichable si l'e-mail n'est pas accepté par le serveur.
-function mail_send(string $to, string $subject, string $text, ?array $settings = null): void
+function mail_send(string $to, string $subject, array $mail, ?array $settings = null): void
 {
     $settings ??= mail_settings();
     if (!$settings) throw new RuntimeException('L’envoi d’e-mails n’est pas réglé.');
     if (!valid_email($to)) throw new RuntimeException('L’adresse du destinataire est invalide.');
     $encode = static fn(string $value): string => '=?UTF-8?B?' . base64_encode($value) . '?=';
     $domain = substr((string)strrchr($settings['from'], '@'), 1);
+    $part = static fn(string $headers, string $content): string => $headers . "\r\nContent-Transfer-Encoding: base64\r\n\r\n" . rtrim(chunk_split(base64_encode($content), 76, "\r\n"));
+    $join = static function (string $type, array $parts): string {
+        $boundary = 'atlas-' . bin2hex(random_bytes(12));
+        return 'Content-Type: multipart/' . $type . '; boundary="' . $boundary . "\"\r\n\r\n--" . $boundary . "\r\n" . implode("\r\n--" . $boundary . "\r\n", $parts) . "\r\n--" . $boundary . '--';
+    };
+    $html = $part('Content-Type: text/html; charset=utf-8', mail_html($mail));
+    // Logo joint à l'e-mail ; s'il manque, son texte de remplacement s'affiche.
+    $logo = @file_get_contents(__DIR__ . '/../assets/logo-email.png');
+    if ($logo !== false) $html = $join('related; type="text/html"', [$html, $part("Content-Type: image/png; name=\"logo.png\"\r\nContent-ID: <logo>\r\nContent-Disposition: inline; filename=\"logo.png\"", $logo)]);
     $message = implode("\r\n", [
         'Date: ' . date('r'),
         'From: ' . $encode($settings['from_name']) . ' <' . $settings['from'] . '>',
@@ -82,10 +143,7 @@ function mail_send(string $to, string $subject, string $text, ?array $settings =
         'Message-ID: <' . bin2hex(random_bytes(16)) . '@' . $domain . '>',
         'Auto-Submitted: auto-generated',
         'MIME-Version: 1.0',
-        'Content-Type: text/plain; charset=utf-8',
-        'Content-Transfer-Encoding: base64',
-        '',
-        rtrim(chunk_split(base64_encode($text . "\n"), 76, "\r\n")),
+        $join('alternative', [$part('Content-Type: text/plain; charset=utf-8', mail_text($mail) . "\n"), $html]),
     ]);
     smtp_deliver($settings, $to, $message);
 }

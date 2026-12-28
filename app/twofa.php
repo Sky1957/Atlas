@@ -122,11 +122,29 @@ function email_code_prepare(array $account, string $purpose, string $ip): callab
     $code = str_pad((string)random_int(0, 10 ** $digits - 1), $digits, '0', STR_PAD_LEFT);
     $_SESSION['email_code'] = ['hash' => hash('sha256', $code), 'account' => (int)$account['id'], 'email' => $account['email'], 'purpose' => $purpose, 'expires' => time() + CODE_SECONDS];
     $to = $account['email'];
-    if ($purpose === 'reset') {
-        $shown = substr($code, 0, 4) . ' ' . substr($code, 4);
-        return static fn() => mail_send($to, 'Mot de passe oublié', "Votre code pour choisir un nouveau mot de passe " . APP_NAME . " : " . $shown . "\n\nIl est valable 10 minutes. Ne le donnez à personne.\n\nSi vous n’avez rien demandé, ignorez cet e-mail : votre mot de passe ne change pas.");
-    }
-    return static fn() => mail_send($to, 'Votre code : ' . $code, "Votre code " . APP_NAME . " : " . $code . "\n\nIl est valable 10 minutes. Ne le donnez à personne.\n\nSi vous n’avez rien demandé, ignorez cet e-mail.");
+    $mail = [
+        'reset' => [
+            'title' => 'Choisissez un nouveau mot de passe',
+            'intro' => 'Tapez ce code sur la page ouverte dans votre navigateur pour changer le mot de passe de votre compte ' . APP_NAME . '.',
+            'note' => 'Ne donnez ce code à personne. Si vous n’avez rien demandé, ignorez cet e-mail : votre mot de passe ne change pas.',
+        ],
+        '2fa' => [
+            'title' => 'Votre code de connexion',
+            'intro' => 'Votre mot de passe est accepté. Tapez ce code pour terminer la connexion à ' . APP_NAME . '.',
+            'note' => 'Ne donnez ce code à personne. Si ce n’est pas vous, quelqu’un connaît votre mot de passe : changez-le dès maintenant.',
+        ],
+        'code' => [
+            'title' => 'Votre code de connexion',
+            'intro' => 'Tapez ce code pour vous connecter à ' . APP_NAME . ' sans mot de passe.',
+            'note' => 'Ne donnez ce code à personne. Si vous n’avez rien demandé, ignorez cet e-mail.',
+        ],
+        'setup' => [
+            'title' => 'Activez les codes par e-mail',
+            'intro' => 'Tapez ce code dans votre profil ' . APP_NAME . ' pour recevoir vos prochains codes à cette adresse.',
+            'note' => 'Ne donnez ce code à personne. Si vous n’avez rien demandé, ignorez cet e-mail.',
+        ],
+    ][$purpose] + ['code' => $code, 'validity' => 'Valable ' . intdiv(CODE_SECONDS, 60) . ' minutes'];
+    return static fn() => mail_send($to, $purpose === 'reset' ? 'Mot de passe oublié' : 'Votre code : ' . $code, $mail);
 }
 
 function email_code_valid(array $account, string $purpose, string $code): bool

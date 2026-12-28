@@ -243,6 +243,8 @@ Déplacez la base **avant** l’installation, ou arrêtez le serveur et déplace
 
 Ouvrez `Panel admin > E-mails` et recopiez les réglages SMTP de votre fournisseur. Atlas envoie un essai et enregistre seulement si le serveur l’accepte. Le mot de passe SMTP est gardé dans `data/mail-config.php`.
 
+Les e-mails partent mis en forme, avec une version en texte simple. Ils ne contiennent ni lien, ni pisteur, ni image chargée depuis internet : le logo (`assets/logo-email.png`) est joint au message.
+
 ### Choisir sa connexion
 
 Chaque personne règle la sienne dans `Mon profil > Codes et A2F`. Elle ajoute une application d’authentification, les codes par e-mail, ou les deux, puis choisit :
