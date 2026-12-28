@@ -80,7 +80,7 @@
   const api = (fields) => (/^(get|read)_/.test(fields.action) ? send(fields) : trackWrite(send(fields)));
   const send = async (fields) => {
     const body = new FormData();
-    Object.entries({ _csrf: csrf, ...fields }).forEach(([name, value]) => body.append(name, String(value)));
+    Object.entries({ _csrf: csrf, ...fields }).forEach(([name, value]) => body.append(name, value instanceof Blob ? value : String(value)));
     const response = await fetch(actionUrl, { method: 'POST', body, credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch', Accept: 'application/json' } });
     let data = null;
     try { data = await response.json(); } catch (error) { data = null; }
@@ -338,39 +338,136 @@
   });
   $$('[data-submit-color]').forEach((input) => input.addEventListener('change', () => input.form.submit()));
 
+  /* ---------- Recadrage d'une image ---------- */
+  // Firefox peut brouiller les images lues dans la page (protection contre le pistage) : le recadrage est alors impossible.
+  const canCrop = () => {
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 8;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#4080c0'; context.fillRect(0, 0, 8, 8);
+    return context.getImageData(0, 0, 8, 8).data.every((value, i) => Math.abs(value - [64, 128, 192, 255][i % 4]) <= 4);
+  };
+  const readImage = async (file) => {
+    const reader = new FileReader();
+    await new Promise((resolve, reject) => { reader.onload = resolve; reader.onerror = reject; reader.readAsDataURL(file); });
+    return reader.result;
+  };
+  const CROP_ZOOM = 5;
+  // Renvoie l'image recadrée (Blob), null pour garder l'image entière, undefined si la personne annule.
+  const cropImage = async (src, { ratio, width, title, round = false, whole = false }) => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const { naturalWidth: fullWidth, naturalHeight: fullHeight } = image;
+    if (!fullWidth || !fullHeight) throw new Error('Image sans dimensions.');
+    const focused = document.activeElement;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'picker-backdrop crop-backdrop';
+    backdrop.innerHTML = `<div class="crop" role="dialog" aria-modal="true" aria-labelledby="cropTitle">
+      <h2 id="cropTitle"></h2>
+      <div class="crop-frame${round ? ' is-round' : ''}" tabindex="0" role="application" aria-label="Image à recadrer" aria-describedby="cropHelp"></div>
+      <label class="crop-zoom">Zoom<input type="range" min="1" max="${CROP_ZOOM}" step="0.01" value="1"></label>
+      <p id="cropHelp">Faites glisser l’image pour la placer. Au clavier : flèches pour déplacer, + et − pour zoomer.</p>
+      <div class="picker-actions">${whole ? '<button type="button" class="button secondary" data-crop-whole>Image entière</button>' : ''}<button type="button" class="button secondary" data-crop-cancel>Annuler</button><button type="button" class="button primary" data-crop-ok>Valider</button></div>
+    </div>`;
+    $('h2', backdrop).textContent = title;
+    const frame = $('.crop-frame', backdrop); const slider = $('input', backdrop);
+    image.alt = ''; image.draggable = false; frame.style.aspectRatio = String(ratio); frame.append(image);
+    // Partie gardée, en pixels de l'image : coin (x, y) et largeur cropWidth.
+    const widest = Math.min(fullWidth, fullHeight * ratio);
+    let zoom = 1; let cropWidth = widest; let x = (fullWidth - widest) / 2; let y = (fullHeight - widest / ratio) / 2;
+    const place = () => {
+      const cropHeight = cropWidth / ratio;
+      x = Math.max(0, Math.min(x, fullWidth - cropWidth)); y = Math.max(0, Math.min(y, fullHeight - cropHeight));
+      image.style.width = `${(fullWidth / cropWidth) * 100}%`; image.style.height = `${(fullHeight / cropHeight) * 100}%`;
+      image.style.left = `${(-x / cropWidth) * 100}%`; image.style.top = `${(-y / cropHeight) * 100}%`;
+      slider.value = zoom; slider.setAttribute('aria-valuetext', `${Math.round(zoom * 100)} %`);
+    };
+    // Le point visé (0 à 1 dans le cadre) reste sous le curseur ou entre les doigts.
+    const zoomTo = (value, atX = 0.5, atY = 0.5) => {
+      const before = cropWidth;
+      zoom = Math.max(1, Math.min(CROP_ZOOM, value)); cropWidth = widest / zoom;
+      x += (before - cropWidth) * atX; y += ((before - cropWidth) / ratio) * atY;
+      place();
+    };
+    const pointers = new Map();
+    const gesture = () => {
+      const [a, b = a] = [...pointers.values()];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, gap: Math.hypot(a.x - b.x, a.y - b.y) };
+    };
+    frame.addEventListener('pointerdown', (event) => { if (event.button || pointers.size > 1) return; frame.setPointerCapture(event.pointerId); pointers.set(event.pointerId, { x: event.clientX, y: event.clientY }); });
+    frame.addEventListener('pointermove', (event) => {
+      if (!pointers.has(event.pointerId)) return;
+      const from = gesture();
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const to = gesture(); const box = frame.getBoundingClientRect();
+      x -= ((to.x - from.x) / box.width) * cropWidth; y -= ((to.y - from.y) / box.width) * cropWidth;
+      if (from.gap && to.gap) zoomTo(zoom * (to.gap / from.gap), (to.x - box.left) / box.width, (to.y - box.top) / box.height); else place();
+    });
+    ['pointerup', 'pointercancel'].forEach((name) => frame.addEventListener(name, (event) => pointers.delete(event.pointerId)));
+    frame.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      const box = frame.getBoundingClientRect();
+      zoomTo(zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1), (event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
+    }, { passive: false });
+    frame.addEventListener('keydown', (event) => {
+      const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+      if (move) { const step = cropWidth * (event.shiftKey ? 0.1 : 0.02); x += move[0] * step; y += move[1] * step; place(); }
+      else if (['+', '='].includes(event.key)) zoomTo(zoom + 0.1);
+      else if (event.key === '-') zoomTo(zoom - 0.1);
+      else return;
+      event.preventDefault();
+    });
+    slider.addEventListener('input', () => zoomTo(Number(slider.value)));
+    place();
+    return new Promise((resolve, reject) => {
+      const close = () => { window.removeEventListener('keydown', onEscape, true); backdrop.remove(); focused?.focus?.({ preventScroll: true }); };
+      const cancel = () => { close(); resolve(undefined); };
+      const accept = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(Math.min(width, cropWidth))); canvas.height = Math.max(1, Math.round(canvas.width / ratio));
+        const context = canvas.getContext('2d');
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(image, x, y, cropWidth, cropWidth / ratio, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => { close(); if (blob) resolve(blob); else reject(new Error('Image illisible.')); }, 'image/webp', 0.88);
+      };
+      // Avant les autres raccourcis de la page : Échap ferme seulement cette fenêtre.
+      const onEscape = (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); cancel(); } };
+      backdrop.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.target.matches('button')) { event.preventDefault(); accept(); }
+        if (event.key !== 'Tab') return;
+        const stops = [frame, slider, ...$$('button', backdrop)];
+        const edge = event.shiftKey ? stops[0] : stops[stops.length - 1];
+        if (document.activeElement === edge) { event.preventDefault(); (event.shiftKey ? stops[stops.length - 1] : stops[0]).focus(); }
+      });
+      $('[data-crop-ok]', backdrop).addEventListener('click', accept);
+      $('[data-crop-cancel]', backdrop).addEventListener('click', cancel);
+      $('[data-crop-whole]', backdrop)?.addEventListener('click', () => { close(); resolve(null); });
+      // Les menus, fenêtres et raccourcis placés dessous ne doivent rien recevoir.
+      ['mousedown', 'pointerdown', 'click', 'keydown'].forEach((name) => backdrop.addEventListener(name, (event) => event.stopPropagation()));
+      window.addEventListener('keydown', onEscape, true);
+      document.body.append(backdrop);
+      frame.focus({ preventScroll: true });
+    });
+  };
+
   /* ---------- Photo de profil ---------- */
   const avatarForm = $('[data-avatar-form]');
   if (avatarForm) {
     const input = $('input[type=file]', avatarForm);
     const button = $('[data-avatar-pick]', avatarForm);
-    // Réduit la photo à un carré de 256 pixels avant l'envoi : le poids et les données GPS d'une photo de téléphone ne partent pas.
-    const squarePhoto = async (file) => {
-      const reader = new FileReader();
-      await new Promise((resolve, reject) => { reader.onload = resolve; reader.onerror = reject; reader.readAsDataURL(file); });
-      const image = new Image();
-      image.src = reader.result;
-      await image.decode();
-      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 256;
-      const context = canvas.getContext('2d');
-      // Firefox peut brouiller les images lues dans la page (protection contre le pistage) : dans ce cas, la photo part telle quelle.
-      context.fillStyle = '#4080c0'; context.fillRect(0, 0, 256, 256);
-      const probe = context.getImageData(0, 0, 8, 8).data;
-      if (probe.some((value, i) => Math.abs(value - [64, 128, 192, 255][i % 4]) > 4)) return file;
-      context.clearRect(0, 0, 256, 256);
-      context.imageSmoothingQuality = 'high';
-      const side = Math.min(image.naturalWidth, image.naturalHeight);
-      context.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
-      return new File([blob], 'photo', { type: blob.type });
-    };
     button.addEventListener('click', () => input.click());
     input.addEventListener('change', async () => {
       if (!input.files.length) return;
       button.disabled = true;
       try {
-        const files = new DataTransfer();
-        files.items.add(await squarePhoto(input.files[0]));
-        input.files = files.files;
+        if (canCrop()) {
+          // Seul le carré de 256 pixels est envoyé : ni le poids ni les données GPS d'une photo de téléphone ne partent.
+          const blob = await cropImage(await readImage(input.files[0]), { ratio: 1, width: 256, title: 'Recadrer la photo', round: true });
+          if (!blob) { input.value = ''; button.disabled = false; button.focus(); return; }
+          const files = new DataTransfer();
+          files.items.add(new File([blob], 'photo', { type: blob.type }));
+          input.files = files.files;
+        } else $('[name=whole]', avatarForm).value = '1';
         avatarForm.submit();
       } catch {
         input.value = '';
@@ -828,7 +925,7 @@
     cover.className = `cd-cover${coverAttachment ? ' has-image' : ''}`;
     paintLabel(cover, coverAttachment ? '' : data.cover);
     coverImg.hidden = !coverAttachment;
-    if (coverAttachment && coverImg.getAttribute('src') !== coverAttachment.url) coverImg.src = coverAttachment.url;
+    if (coverAttachment && coverImg.getAttribute('src') !== data.cover_url) coverImg.src = data.cover_url;
     cd('archived').hidden = !data.archived;
     const complete = cd('complete');
     complete.classList.toggle('is-done', data.completed);
@@ -843,7 +940,8 @@
         el('small', { text: `Ajouté le ${item.when} · ${item.size > 1048576 ? `${(item.size / 1048576).toFixed(1)} Mo` : `${Math.max(1, Math.round(item.size / 1024))} Ko`}${item.id === data.cover_attachment_id ? ' · Image de couverture' : ''}` }),
         el('div', { class: 'attachment-actions' },
           el('a', { class: 'feed-link', href: item.download_url, text: 'Télécharger' }),
-          item.is_image ? el('button', { type: 'button', class: 'feed-link', 'data-need': 'edit_cards', text: item.id === data.cover_attachment_id ? 'Retirer la couverture' : 'Définir comme couverture', onclick: () => cardAction({ action: 'set_cover_image', attachment_id: item.id === data.cover_attachment_id ? 0 : item.id }).catch(() => {}) }) : null,
+          item.is_image ? el('button', { type: 'button', class: 'feed-link', 'data-need': 'edit_cards', text: item.id === data.cover_attachment_id ? 'Retirer la couverture' : 'Définir comme couverture', onclick: () => (item.id === data.cover_attachment_id ? cardAction({ action: 'set_cover_image', attachment_id: 0 }).catch(() => {}) : chooseCover(item)) }) : null,
+          item.id === data.cover_attachment_id ? el('button', { type: 'button', class: 'feed-link', 'data-need': 'edit_cards', text: 'Recadrer la couverture', onclick: () => chooseCover(item) }) : null,
           el('button', { type: 'button', class: 'feed-link', 'data-need': 'attach_files', text: 'Supprimer', onclick: () => openConfirmation(`Supprimer la pièce jointe « ${item.filename} » ?`, () => cardAction({ action: 'delete_attachment', attachment_id: item.id }).catch(() => {})) }))))));
 
     cd('members-block').hidden = !data.member_ids.length;
@@ -994,9 +1092,23 @@
   toggleDetails.addEventListener('click', () => { showDetails = !showDetails; updateDetailsLabel(); if (card) renderCard(card); });
 
   /* Pièces jointes : bouton, glisser-déposer de fichiers et collage d'image */
+  // Demande le cadrage, puis met cette image jointe en couverture. L'original n'est pas modifié.
+  const chooseCover = async (item) => {
+    const taskId = card.id;
+    closePopover();
+    let crop = null;
+    try {
+      if (canCrop()) crop = await cropImage(item.url, { ratio: 16 / 9, width: 1200, title: 'Recadrer la couverture', whole: true });
+      else toast2('La protection contre le pistage de votre navigateur empêche le recadrage : l’image entière est utilisée.');
+    } catch { toast('Cette image ne peut pas être recadrée.'); return; }
+    if (crop !== undefined) cardAction({ task_id: taskId, action: 'set_cover_image', attachment_id: item.id, ...(crop && { crop }) }).catch(() => {});
+  };
+
+  // Renvoie la carte à jour après le dernier fichier accepté.
   const uploadFiles = async (files) => {
     if (!card) return;
     if (denied('attach_files')) { toast('Votre compte ne peut pas ajouter de pièces jointes.'); return; }
+    let sent = null;
     for (const file of files) {
       if (file.size > 10 * 1024 * 1024) { toast(`« ${file.name} » dépasse 10 Mo.`); continue; }
       const body = new FormData();
@@ -1007,8 +1119,10 @@
         let data = null; try { data = await response.json(); } catch (error) { data = null; }
         if (!response.ok || !data?.ok) throw new Error(data?.error || 'L’envoi du fichier a échoué (fichier trop lourd pour le serveur ?).');
         applyCard(data);
+        sent = data.card;
       } catch (error) { toast(error.message); }
     }
+    return sent;
   };
   $$('[data-cd-file]', cardModal).forEach((input) => input.addEventListener('change', () => { uploadFiles([...input.files]); input.value = ''; closePopover(); }));
   const dropHint = cd('drop-hint');
@@ -1061,8 +1175,15 @@
       el('button', { type: 'button', class: 'pop-row cd-danger', 'data-need': 'delete_cards', icon: 'trash', text: 'Supprimer', onclick: () => { closePopover(); deleteCard(); } })),
     cover: () => el('div', { class: 'stack-form' },
       card.attachments.some((item) => item.is_image) ? el('span', { class: 'field-title', text: 'Images jointes' }) : null,
-      card.attachments.some((item) => item.is_image) ? el('div', { class: 'cover-images' }, card.attachments.filter((item) => item.is_image).map((item) => el('button', { type: 'button', class: `cover-image${item.id === card.cover_attachment_id ? ' selected' : ''}`, title: item.filename, onclick: () => cardAction({ action: 'set_cover_image', attachment_id: item.id }).then(closePopover).catch(() => {}) }, el('img', { src: item.url, alt: item.filename })))) : null,
-      el('label', { class: 'button secondary' }, 'Envoyer une image', el('input', { type: 'file', accept: 'image/*', hidden: true, onchange: (event) => { uploadFiles([...event.target.files]); closePopover(); } })),
+      card.attachments.some((item) => item.is_image) ? el('div', { class: 'cover-images' }, card.attachments.filter((item) => item.is_image).map((item) => el('button', { type: 'button', class: `cover-image${item.id === card.cover_attachment_id ? ' selected' : ''}`, title: item.filename, onclick: () => chooseCover(item) }, el('img', { src: item.url, alt: item.filename })))) : null,
+      el('label', { class: 'button secondary' }, 'Envoyer une image', el('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async (event) => {
+        const files = [...event.target.files];
+        closePopover();
+        const sent = await uploadFiles(files);
+        const image = sent?.attachments.filter((item) => item.is_image).sort((a, b) => b.id - a.id)[0];
+        if (image && card?.id === sent.id && !denied('edit_cards')) chooseCover(image);
+      } })),
+      card.cover_attachment_id ? el('button', { type: 'button', class: 'button secondary', text: 'Recadrer la couverture', onclick: () => chooseCover(card.attachments.find((item) => item.id === card.cover_attachment_id)) }) : null,
       card.cover_attachment_id ? el('button', { type: 'button', class: 'button secondary', text: 'Retirer l’image de couverture', onclick: () => cardAction({ action: 'set_cover_image', attachment_id: 0 }).then(closePopover).catch(() => {}) }) : null,
       el('span', { class: 'field-title', text: 'Couleurs' }),
       colorGrid(card.cover, (color, final) => { if (final) cardAction({ action: 'update_card', cover: color }).then(closePopover).catch(() => {}); }),

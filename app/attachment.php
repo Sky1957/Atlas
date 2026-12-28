@@ -24,6 +24,7 @@ if ($avatar !== '') {
     $stmt = db()->prepare('SELECT * FROM attachments WHERE id = ? LIMIT 1');
     $stmt->execute([$id]);
     $attachment = $stmt->fetch();
+    if ($attachment && isset($_GET['cover']) && $attachment['cover_name']) $attachment = ['stored_name' => $attachment['cover_name'], 'filename' => 'couverture'] + $attachment;
     $allowed = $attachment && task_access((int)$attachment['task_id'], (int)$user['id']);
 }
 $path = $attachment && preg_match('/^[a-f0-9]{32}$/', (string)$attachment['stored_name']) ? UPLOAD_DIR . DIRECTORY_SEPARATOR . $attachment['stored_name'] : '';
@@ -32,7 +33,7 @@ if (!$allowed || !is_file($path)) {
     header('Content-Type: text/plain; charset=utf-8');
     exit('Fichier introuvable.');
 }
-if ($avatar !== '') $attachment['mime'] = (string)(@getimagesize($path)['mime'] ?? '');
+if ($avatar !== '' || isset($_GET['cover'])) $attachment['mime'] = (string)(@getimagesize($path)['mime'] ?? '');
 $isImage = isset(UPLOAD_IMAGE_TYPES[$attachment['mime']]);
 $download = isset($_GET['download']) || !$isImage;
 $filename = str_replace(['"', "\\", "\r", "\n"], '', (string)$attachment['filename']);

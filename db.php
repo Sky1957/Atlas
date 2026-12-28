@@ -305,6 +305,8 @@ SQL);
         $pdo->exec('CREATE TABLE IF NOT EXISTS notifications (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id INT UNSIGNED NOT NULL, actor_id INT UNSIGNED NULL, task_id INT UNSIGNED NULL, type VARCHAR(20) NOT NULL DEFAULT \'info\', text VARCHAR(600) NOT NULL, read_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE, FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE SET NULL, FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE)' . $engine);
     }
     if (!$hadLabels) migrate_priority_and_assignee($pdo);
+    // Version recadrée d'une image, utilisée comme couverture ; l'original reste entier.
+    $addColumn('attachments', 'cover_name', 'VARCHAR(32) NULL');
     // Diagramme de Gantt : début d'une carte ; dates et personne d'une sous-tâche (élément de checklist).
     $dateType = $driver === 'sqlite' ? 'TEXT NULL' : 'DATE NULL';
     $addColumn('tasks', 'start_date', $dateType);
@@ -392,7 +394,7 @@ function migrate_tasks_to_lists(PDO $pdo): void
 
 const UPLOAD_DIR = __DIR__ . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'uploads';
 const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
-const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+const CROPPED_MAX_BYTES = 2 * 1024 * 1024;
 const UPLOAD_IMAGE_TYPES = ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/gif' => 'gif', 'image/webp' => 'webp'];
 
 const LABEL_COLORS = ['green' => 'Vert', 'yellow' => 'Jaune', 'orange' => 'Orange', 'red' => 'Rouge', 'purple' => 'Violet', 'blue' => 'Bleu', 'sky' => 'Ciel', 'lime' => 'Citron vert', 'pink' => 'Rose', 'black' => 'Gris'];

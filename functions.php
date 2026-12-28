@@ -500,6 +500,7 @@ function project_tasks(int $projectId, bool $archived = false, int $taskId = 0):
     $stmt = $pdo->prepare('SELECT t.*,
         (SELECT COUNT(*) FROM comments c WHERE c.task_id = t.id) AS comment_count,
         (SELECT COUNT(*) FROM attachments a WHERE a.task_id = t.id) AS attachment_count,
+        (SELECT a.cover_name FROM attachments a WHERE a.id = t.cover_attachment_id) AS cover_name,
         (SELECT COUNT(*) FROM checklist_items i JOIN checklists k ON k.id = i.checklist_id WHERE k.task_id = t.id) AS check_total,
         (SELECT COUNT(*) FROM checklist_items i JOIN checklists k ON k.id = i.checklist_id WHERE k.task_id = t.id AND i.done = 1) AS check_done
         FROM tasks t WHERE t.project_id = ?' . ($taskId > 0 ? $filter : ' AND t.archived = ' . ($archived ? 1 : 0)) . ' ORDER BY t.position ASC, t.id ASC');
@@ -557,6 +558,13 @@ function card_due_state(array $task): string
     return due_state($task['due_date']) ?: 'later';
 }
 
+// Adresse de l'image de couverture. Le nom du recadrage y est pour que le navigateur recharge l'image quand il change.
+function cover_url(array $task): string
+{
+    if (empty($task['cover_attachment_id'])) return '';
+    return route_url('attachment', ['id' => (int)$task['cover_attachment_id']] + ($task['cover_name'] ? ['cover' => $task['cover_name']] : []));
+}
+
 function render_card_front(array $task, array $labels, array $membersById): string
 {
     $id = (int)$task['id'];
@@ -564,7 +572,7 @@ function render_card_front(array $task, array $labels, array $membersById): stri
     $memberIds = array_values(array_filter($task['member_ids'] ?? [], static fn(int $userId): bool => isset($membersById[$userId])));
     $due = card_due_state($task);
     $html = '<article class="card' . ((int)($task['completed'] ?? 0) === 1 ? ' is-complete' : '') . '" id="card-' . $id . '" tabindex="0" data-card data-id="' . $id . '" data-labels="' . e(implode(' ', $labelIds)) . '" data-members="' . e(implode(' ', $memberIds)) . '" data-buttons="' . e(implode(' ', $task['button_ids'] ?? [])) . '" data-hidden-buttons="' . e(implode(' ', $task['hidden_button_ids'] ?? [])) . '" data-due="' . e($due) . '">';
-    if (!empty($task['cover_attachment_id'])) $html .= '<img class="card-cover-img" src="' . e(route_url('attachment', ['id' => (int)$task['cover_attachment_id']])) . '" alt="" draggable="false">';
+    if (!empty($task['cover_attachment_id'])) $html .= '<img class="card-cover-img" src="' . e(cover_url($task)) . '" alt="" draggable="false">';
     elseif (label_color((string)$task['cover'], '') !== '') $html .= '<div ' . label_attributes('card-cover', $task['cover']) . '></div>';
     if ($labelIds) {
         $html .= '<div class="card-labels">';
@@ -736,6 +744,7 @@ function card_details(int $taskId, array $user): array
         'due_state' => card_due_state($task),
         'cover' => $task['cover'] ?? '',
         'cover_attachment_id' => (int)($task['cover_attachment_id'] ?? 0),
+        'cover_url' => cover_url($task),
         'completed' => (int)($task['completed'] ?? 0) === 1,
         'attachments' => $attachments,
         'archived' => (int)$task['archived'] === 1,

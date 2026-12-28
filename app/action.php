@@ -68,10 +68,27 @@ function detect_upload_mime(string $path): string
     return 'application/octet-stream';
 }
 
+// Range une image recadrée dans la page (photo de profil, couverture) et renvoie son nom.
+function store_cropped_image(string $key): string
+{
+    $file = $_FILES[$key] ?? null;
+    if (!is_array($file) || is_array($file['error'] ?? null)) throw new RuntimeException('Aucune image reçue.');
+    if (in_array((int)$file['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) || (int)$file['size'] > CROPPED_MAX_BYTES) throw new RuntimeException('L’image doit faire au plus 2 Mo.');
+    if ((int)$file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file((string)$file['tmp_name'])) throw new RuntimeException('L’envoi de l’image a échoué.');
+    $dimensions = @getimagesize((string)$file['tmp_name']);
+    if ($dimensions === false || !isset(UPLOAD_IMAGE_TYPES[$dimensions['mime']])) throw new RuntimeException('Choisissez une image PNG, JPEG, GIF ou WebP.');
+    // Une image minuscule en octets mais immense en pixels bloquerait le navigateur des autres.
+    if (max($dimensions[0], $dimensions[1]) > 6000) throw new RuntimeException('L’image doit faire au plus 6000 pixels de côté.');
+    if (!is_dir(UPLOAD_DIR) && !@mkdir(UPLOAD_DIR, 0750, true)) throw new RuntimeException('Le dossier data/uploads ne peut pas être créé.');
+    $stored = bin2hex(random_bytes(16));
+    if (!move_uploaded_file((string)$file['tmp_name'], UPLOAD_DIR . DIRECTORY_SEPARATOR . $stored)) throw new RuntimeException('Impossible d’enregistrer l’image.');
+    return $stored;
+}
+
 function purge_orphan_uploads(): void
 {
     if (!is_dir(UPLOAD_DIR)) return;
-    $known = array_flip(db()->query('SELECT stored_name FROM attachments UNION SELECT stored_name FROM whiteboard_images UNION SELECT avatar FROM users WHERE avatar IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN));
+    $known = array_flip(db()->query('SELECT stored_name FROM attachments UNION SELECT stored_name FROM whiteboard_images UNION SELECT avatar FROM users WHERE avatar IS NOT NULL UNION SELECT cover_name FROM attachments WHERE cover_name IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN));
     foreach (scandir(UPLOAD_DIR) ?: [] as $file) {
         if (preg_match('/^[a-f0-9]{32}$/', $file) && !isset($known[$file])) @unlink(UPLOAD_DIR . DIRECTORY_SEPARATOR . $file);
     }
@@ -125,21 +142,11 @@ try {
             flash('success', 'Profil mis à jour.');
             redirect(route_url('profile'));
         case 'save_avatar':
-            $file = $_FILES['avatar'] ?? null;
-            if (!is_array($file) || is_array($file['error'] ?? null)) throw new RuntimeException('Aucune photo reçue.');
-            if (in_array((int)$file['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) || (int)$file['size'] > AVATAR_MAX_BYTES) throw new RuntimeException('La photo doit faire au plus 2 Mo.');
-            if ((int)$file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file((string)$file['tmp_name'])) throw new RuntimeException('L’envoi de la photo a échoué.');
-            $dimensions = @getimagesize((string)$file['tmp_name']);
-            if ($dimensions === false || !isset(UPLOAD_IMAGE_TYPES[$dimensions['mime']])) throw new RuntimeException('Choisissez une image PNG, JPEG, GIF ou WebP.');
-            // Une image minuscule en octets mais immense en pixels bloquerait le navigateur des autres.
-            if (max($dimensions[0], $dimensions[1]) > 6000) throw new RuntimeException('La photo doit faire au plus 6000 pixels de côté.');
-            if (!is_dir(UPLOAD_DIR) && !@mkdir(UPLOAD_DIR, 0750, true)) throw new RuntimeException('Le dossier data/uploads ne peut pas être créé.');
-            $stored = bin2hex(random_bytes(16));
-            if (!move_uploaded_file((string)$file['tmp_name'], UPLOAD_DIR . DIRECTORY_SEPARATOR . $stored)) throw new RuntimeException('Impossible d’enregistrer la photo.');
+            $stored = store_cropped_image('avatar');
             $pdo->prepare('UPDATE users SET avatar = ? WHERE id = ?')->execute([$stored, $user['id']]);
             purge_orphan_uploads();
             audit('update_profile', 'user', (int)$user['id']);
-            flash('success', 'Photo de profil enregistrée.');
+            flash('success', post_string('whole', 1) === '1' ? 'Photo enregistrée sans recadrage : la protection contre le pistage de votre navigateur l’empêche.' : 'Photo de profil enregistrée.');
             redirect(route_url('profile'));
         case 'remove_avatar':
             $pdo->prepare('UPDATE users SET avatar = NULL WHERE id = ?')->execute([$user['id']]);
@@ -525,7 +532,10 @@ try {
             if (!$attachment || (int)$attachment['task_id'] !== $taskId) throw new RuntimeException('Pièce jointe introuvable.');
             if ($action === 'set_cover_image') {
                 if (!isset(UPLOAD_IMAGE_TYPES[$attachment['mime']])) throw new RuntimeException('Seule une image peut servir de couverture.');
+                // Sans recadrage envoyé, l'image entière sert de couverture.
+                $pdo->prepare('UPDATE attachments SET cover_name = ? WHERE id = ?')->execute([isset($_FILES['crop']) ? store_cropped_image('crop') : null, $attachmentId]);
                 $pdo->prepare('UPDATE tasks SET cover_attachment_id = ?, cover = NULL WHERE id = ?')->execute([$attachmentId, $taskId]);
+                purge_orphan_uploads();
             } else {
                 $pdo->prepare('UPDATE tasks SET cover_attachment_id = NULL WHERE id = ? AND cover_attachment_id = ?')->execute([$taskId, $attachmentId]);
                 $pdo->prepare('DELETE FROM attachments WHERE id = ?')->execute([$attachmentId]);

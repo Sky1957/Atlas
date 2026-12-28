@@ -84,7 +84,7 @@ Statistiques, comptes, permissions, sécurité, e-mails, Discord et mises à jou
 **Tableaux et cartes**
 - Espaces de travail, tableaux et listes à organiser librement, favoris et archives.
 - Étiquettes, priorité, dates, membres, checklists, commentaires et @mentions.
-- Pièces jointes (10 Mo maximum par fichier) et image de couverture.
+- Pièces jointes (10 Mo maximum par fichier) et image de couverture, à recadrer à la souris, au doigt ou au clavier.
 - Recherche (`Ctrl+K`), filtres, menu rapide au clic droit, glisser-déposer à la souris et au doigt.
 - Diagramme de Gantt et tableau blanc pour chaque tableau.
 - Mise à jour en direct, sans rien régler sur le serveur.
@@ -98,7 +98,7 @@ Statistiques, comptes, permissions, sécurité, e-mails, Discord et mises à jou
 **Équipe et administration**
 - Trois rôles (administrateur, manager, membre), puis des permissions réglables pour chaque personne.
 - Connexion par mot de passe, par code, ou les deux (A2F), avec une application d’authentification ou par e-mail.
-- Photo de profil au choix de chaque personne, affichée à la place de ses initiales.
+- Photo de profil au choix de chaque personne, à recadrer, affichée à la place de ses initiales.
 - Comptes à créer, désactiver ou supprimer, avec transfert de leurs tableaux et cartes.
 - Statistiques, journal d’audit exportable en CSV, entretien de la base.
 - Mises à jour depuis GitHub en un clic.
