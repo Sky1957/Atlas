@@ -5,7 +5,7 @@ const APP_NAME = 'Atlas';
 const APP_ENV = 'production';
 
 // À augmenter à chaque release : le tag GitHub doit porter le même numéro (v1.0.0 -> v1.1.0).
-const APP_VERSION = '1.13.5';
+const APP_VERSION = '1.13.7';
 // Dépôt GitHub des mises à jour, au format « proprietaire/depot ».
 const ATLAS_REPO = 'Sky1957/Atlas';
 // Fichiers des versions précédentes devenus inutiles : déplacés dans la sauvegarde s'ils sont encore là.
@@ -89,6 +89,8 @@ register_shutdown_function(function (): void {
 // Chemin du fichier SQLite local.
 const DB_PATH_DEFAULT = __DIR__ . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'atlas.sqlite';
 defined('DB_PATH') || define('DB_PATH', DB_PATH_DEFAULT);
+// Apache : ce fichier caché se perd facilement à la copie. Le recréer avant d'écrire des données privées.
+if (is_writable(__DIR__ . '/data') && !is_file(__DIR__ . '/data/.htaccess')) file_put_contents(__DIR__ . '/data/.htaccess', "Require all denied\nDeny from all\n");
 const SESSION_NAME = 'atlas_session';
 require_once __DIR__ . '/app/security.php';
 

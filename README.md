@@ -321,7 +321,7 @@ const GITHUB_TOKEN = 'github_pat_...';
 ### Publier une nouvelle version
 
 1. Augmentez `APP_VERSION` dans `config.php`, par exemple `1.14.0`.
-2. Envoyez les fichiers à la racine de ce dépôt, et supprimez-y ceux qui n’existent plus. Ajoutez aussi leur nom à `OBSOLETE_FILES` dans `config.php` : les installations existantes les retireront.
+2. Envoyez les fichiers à la racine de ce dépôt, et supprimez-y ceux qui n’existent plus. Ajoutez aussi leur nom à `OBSOLETE_FILES` dans `config.php` : les installations existantes les retireront. Vérifiez que `.htaccess` et `data/.htaccess` sont bien dans le dépôt : l’envoi par le site de GitHub peut oublier les fichiers dont le nom commence par un point.
 3. Créez une Release avec le tag `v1.14.0`. Le numéro doit être le même, sinon Atlas refuse la mise à jour.
 
 ### Revenir en arrière
