@@ -1,0 +1,87 @@
+name: Signaler un bug
+description: Quelque chose ne marche pas comme prévu dans Atlas.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci d'aider à améliorer Atlas ! Plus votre description est précise, plus le bug est facile à corriger.
+
+        **Cette page est publique.** Ne publiez jamais vos mots de passe, vos jetons ou le contenu du dossier `data/`, et masquez les données privées sur vos captures.
+
+        Pour une **faille de sécurité**, n'ouvrez pas d'issue : signalez-la en privé dans l'onglet [Security](https://github.com/Sky1957/Atlas/security).
+  - type: textarea
+    id: description
+    attributes:
+      label: Que se passe-t-il ?
+      description: Décrivez le problème, et ce que vous attendiez à la place. Vous pouvez glisser une capture ici.
+      placeholder: Quand je déplace une carte, elle revient dans sa liste de départ. Elle devrait rester dans la nouvelle liste.
+    validations:
+      required: true
+  - type: textarea
+    id: etapes
+    attributes:
+      label: Comment reproduire le bug ?
+      description: Les étapes, une par une, depuis l'ouverture d'Atlas.
+      placeholder: |
+        1. Ouvrir un tableau
+        2. Déplacer une carte dans une autre liste
+        3. Recharger la page
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version d'Atlas
+      description: "Elle est affichée dans le panel admin, avec la version de PHP et la base. Si vous n'êtes pas administrateur, demandez-la à la personne qui gère Atlas, ou écrivez « je ne sais pas »."
+      placeholder: "1.13.5"
+    validations:
+      required: true
+  - type: input
+    id: php
+    attributes:
+      label: Version de PHP
+      placeholder: "8.3"
+  - type: dropdown
+    id: serveur
+    attributes:
+      label: Serveur web
+      options:
+        - Nginx
+        - Apache
+        - Autre
+        - Je ne sais pas
+    validations:
+      required: true
+  - type: dropdown
+    id: base
+    attributes:
+      label: Base de données
+      options:
+        - SQLite
+        - MySQL
+        - MariaDB
+        - Je ne sais pas
+    validations:
+      required: true
+  - type: input
+    id: navigateur
+    attributes:
+      label: Navigateur et appareil
+      placeholder: Firefox sur Windows 11, Safari sur iPhone…
+  - type: textarea
+    id: erreur
+    attributes:
+      label: Message d'erreur
+      description: Copiez le message affiché, ou seulement les lignes utiles de `php-errors.log`. Relisez-les avant d'envoyer, pour retirer toute information privée.
+      render: text
+  - type: checkboxes
+    id: verifications
+    attributes:
+      label: Avant d'envoyer
+      options:
+        - label: J'ai vérifié que ce bug n'est pas déjà signalé dans les [issues](https://github.com/Sky1957/Atlas/issues?q=is%3Aissue).
+          required: true
+        - label: Mon message et mes captures ne contiennent ni mot de passe, ni jeton, ni donnée privée.
+          required: true
