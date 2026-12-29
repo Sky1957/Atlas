@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Poser une question
+    url: https://github.com/Sky1957/Atlas/discussions
+    about: Pour l'installation, l'utilisation ou pour échanger autour d'Atlas, passez par les discussions.
+  - name: Signaler une faille de sécurité
+    url: https://github.com/Sky1957/Atlas/security
+    about: Ne la décrivez pas dans une issue publique. Signalez-la en privé.
