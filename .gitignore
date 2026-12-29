@@ -1,0 +1,20 @@
+# Données privées : base, mots de passe, pièces jointes, sauvegardes, jetons
+data/*
+!data/.htaccess
+!data/web.config
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.db
+*.sql
+*.bak
+*.old
+*.zip
+*.pem
+*.key
+*.log
+.env*
+_sauvegarde*/
+# Dossiers prêts à publier, générés pour chaque version
+/github/
+.freebuff/
