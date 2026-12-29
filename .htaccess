@@ -1,0 +1,36 @@
+RewriteEngine On
+
+# Public metadata files must bypass the application and authentication layer.
+RewriteRule ^(?:robots|humans)\.txt$ - [END]
+
+# Never expose the SQLite database, logs, diagnostic output or server-side helpers.
+RewriteRule (^|/)\. - [F,END]
+RewriteRule ^(?:(?:data|app)(?:/|$)|(?:config|db|auth|functions|update|discord|diagnostic|router)\.php$) - [F,END,NC]
+RewriteRule ^(?:(?:_sauvegarde[^/]*|github)(?:/|$)|.*\.(?:md|bat|example)$) - [F,END,NC]
+RewriteRule ^(?:.*\.(?:sqlite(?:-(?:wal|shm))?|sqlite3|db|log|ini|env|bak|old))(?:/)?$ - [F,END,NC]
+
+# Pages in app/ go through router.php, also from old addresses such as /login.php.
+RewriteRule ^(profile|admin|login|logout|install|action|attachment|whiteboard)(?:\.php)?/?$ router.php?__route=/$1 [END,QSA]
+
+# Keep real files and directories available, including assets and data protection rules.
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# Apache users should use the same clean entry points as router.php.
+RewriteRule ^$ index.php [END]
+RewriteRule ^index/?$ index.php [END]
+RewriteRule ^projects/?$ index.php?view=projects [END,QSA]
+
+# Unknown addresses get the 404 page of router.php.
+RewriteRule ^ router.php [END]
+
+# Speed: compress text and let browsers keep assets, whose address changes with the file (?v=).
+<IfModule mod_deflate.c>
+AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/json image/svg+xml
+</IfModule>
+<IfModule mod_headers.c>
+<If "%{REQUEST_URI} =~ m#/assets/# && %{QUERY_STRING} =~ /^v=/">
+Header set Cache-Control "public, max-age=31536000, immutable"
+</If>
+</IfModule>
