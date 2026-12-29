@@ -415,3 +415,9 @@ Le code source est disponible sous licence Apache 2.0, avec la [Commons Clause](
 Chaque installation affiche « Atlas, créé par Sky1957 et The1957Dev » avec le lien vers ce dépôt, sur la page de connexion et dans l’interface. Une version modifiée l’indique à côté, par exemple « Version modifiée par Léa », et ne se présente pas comme l’Atlas officiel.
 
 Ce résumé ne remplace pas le texte complet, dans [`LICENSE`](LICENSE).
+
+## Contact
+
+Pour contacter Sky1957 et The1957Dev : [sky@civena.fr](mailto:sky@civena.fr)
+
+Pour un bug ou une idée, ouvrez plutôt une [issue](https://github.com/Sky1957/Atlas/issues/new/choose). Pour une faille de sécurité, utilisez le [signalement privé](https://github.com/Sky1957/Atlas/security/advisories/new).
